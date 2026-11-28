@@ -1,0 +1,19 @@
+{
+  "sacs": [
+    { "id": "seau", "nom": "Petit seau", "icone": "🪣", "capacite": 12, "prix": 0, "description": "Le seau du débutant : quelques petits poissons, pas plus." },
+    { "id": "panier", "nom": "Panier en osier", "icone": "🧺", "capacite": 40, "prix": 175, "description": "Un panier tressé, assez grand pour une belle pêche du bord." },
+    { "id": "sac", "nom": "Sac à dos de pêcheur", "icone": "🎒", "capacite": 150, "prix": 1500, "description": "Un sac étanche à porter sur le dos : de quoi rapporter de gros poissons." },
+    { "id": "glaciere", "nom": "Glacière", "icone": "🧊", "capacite": 700, "prix": 9000, "description": "Le poisson reste frais : on peut y mettre un thon entier." },
+    { "id": "chariot", "nom": "Glacière à roulettes", "icone": "🛒", "capacite": 3000, "prix": 60000, "description": "Une énorme glacière sur roues, même pour un grand requin blanc." },
+    { "id": "caisson", "nom": "Caisson réfrigéré géant", "icone": "🚛", "capacite": 80000, "prix": 400000, "description": "Assez grand pour rapporter… un mégalodon." }
+  ],
+  "chapeaux": [
+    { "id": "paille", "nom": "Chapeau de paille", "prix": 0, "description": "Le chapeau du pêcheur de l'île." },
+    { "id": "casquette", "nom": "Casquette rouge", "prix": 60, "description": "Pour pêcher avec style, la visière contre le soleil." },
+    { "id": "bob", "nom": "Bob de pêcheur", "prix": 180, "description": "Le vrai chapeau des pêcheurs, avec des mouches accrochées." },
+    { "id": "beret", "nom": "Béret de marin", "prix": 450, "description": "Bleu marine, avec son pompon rouge." },
+    { "id": "pirate", "nom": "Tricorne de pirate", "prix": 1500, "description": "Pour les pêcheurs qui écument les mers." },
+    { "id": "capitaine", "nom": "Casquette de capitaine", "prix": 5000, "description": "Avec une ancre dorée : le chapeau des grands bateaux." },
+    { "id": "couronne", "nom": "Couronne du roi de la pêche", "prix": 100000, "description": "Réservée aux plus grands pêcheurs de l'île." }
+  ]
+}

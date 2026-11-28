@@ -1,0 +1,401 @@
+// La mini-carte : l'île vue de dessus, la position du joueur et le sonar.
+// Une onde part du joueur à intervalles réguliers ; quand elle passe sur un banc de poissons
+// à portée, il s'allume un instant sur la carte (plus le point est gros, plus il y a de poissons).
+import type { Banc, Bancs, Repere } from './shoals';
+import { BORD_MAX, BOUTIQUE, ILOTS, LARGE_MAX, LOBE2, LOBE3, MAISON, MONDE_MAX, PONT, PONTONS, RAYON_RIVAGE, RESTAURANT, contourIle, formeIle, rayonZone } from './world';
+
+/** Le tour de l'île (ses deux lobes), calculé une fois : l'écume juste au large du rivage, puis le sable. */
+const CONTOUR_ECUME = contourIle(2);
+const CONTOUR_SABLE = contourIle(0);
+
+const TAILLE = 200;
+/** Côté de la pastille du vent (px). */
+const TAILLE_VENT = 32;
+const PERIODE = 2.8; // secondes entre deux ondes du sonar
+
+export interface VueCarte {
+  x: number;
+  z: number;
+  /** Direction du regard (lacet de la caméra). */
+  lacet: number;
+  /** Portée du sonar, en mètres. */
+  portee: number;
+  nomSonar: string;
+  /** Vrai pour un sonar : il repère par ondes. Faux à l'œil ou aux lunettes : on voit les poissons en direct. */
+  onde: boolean;
+  bateaux: { x: number; z: number }[];
+  remous: { x: number; z: number; rayon: number }[];
+  /** Où est l'appât quand la ligne est lancée (un petit point rouge sur la carte). */
+  appat?: { x: number; z: number } | null;
+}
+
+import { VENT, nomVent, origineVent, vitesseVent } from './vent';
+
+/**
+ * Un petit voilier vu de côté (coque, mât, voile), centré sur (x, y) : le repère des bateaux sur les cartes.
+ * `taille` : sa largeur en pixels.
+ */
+export function dessinerBateau(c: CanvasRenderingContext2D, x: number, y: number, taille: number): void {
+  const u = taille / 12;
+  c.save();
+  c.translate(x, y + 1.5 * u);
+  c.lineJoin = 'round';
+  c.strokeStyle = '#14213d';
+  c.lineWidth = Math.max(1, 1.1 * u);
+  // La coque : large en haut, relevée à la proue.
+  c.beginPath();
+  c.moveTo(-6 * u, 1 * u);
+  c.lineTo(6.5 * u, 1 * u);
+  c.lineTo(4 * u, 4.6 * u);
+  c.lineTo(-4.4 * u, 4.6 * u);
+  c.closePath();
+  c.fillStyle = '#e4572e';
+  c.fill();
+  c.stroke();
+  // La grand-voile et le foc, de part et d'autre du mât.
+  c.fillStyle = '#ffffff';
+  c.beginPath();
+  c.moveTo(0.3 * u, -8 * u);
+  c.lineTo(5.4 * u, -0.4 * u);
+  c.lineTo(0.3 * u, -0.4 * u);
+  c.closePath();
+  c.fill();
+  c.stroke();
+  c.beginPath();
+  c.moveTo(-0.9 * u, -6 * u);
+  c.lineTo(-0.9 * u, -0.4 * u);
+  c.lineTo(-4.6 * u, -0.4 * u);
+  c.closePath();
+  c.fill();
+  c.stroke();
+  // Le mât.
+  c.beginPath();
+  c.moveTo(-0.3 * u, -8.4 * u);
+  c.lineTo(-0.3 * u, 1 * u);
+  c.stroke();
+  c.restore();
+}
+
+export class Carte {
+  private ctx: CanvasRenderingContext2D;
+  private temps = 0;
+  private rayonVue = 100;
+  /** Bancs repérés par la dernière onde, avec l'éclat qui leur reste (1 = vient d'être touché). */
+  private echos = new Map<Banc, { eclat: number; poissons: Repere[] }>();
+  private rayonPrecedent = 0;
+  /** Appelé quand une onde vient de repérer au moins un banc (petit « bip »). */
+  surEcho: () => void = () => {};
+
+  constructor(
+    private toile: HTMLCanvasElement,
+    private bancs: Bancs,
+  ) {
+    const densite = Math.min(2, window.devicePixelRatio || 1);
+    toile.width = toile.height = TAILLE * densite;
+    this.ctx = toile.getContext('2d')!;
+    this.ctx.scale(densite, densite);
+    // La pastille du vent : une petite toile à part, posée hors du radar, dans son coin en haut à gauche.
+    this.toileVent = document.createElement('canvas');
+    this.toileVent.id = 'carte-vent';
+    this.toileVent.width = this.toileVent.height = TAILLE_VENT * densite;
+    this.ctxVent = this.toileVent.getContext('2d')!;
+    this.ctxVent.scale(densite, densite);
+    toile.parentElement?.appendChild(this.toileVent);
+  }
+
+  private toileVent: HTMLCanvasElement;
+  private ctxVent: CanvasRenderingContext2D;
+
+  maj(dt: number, vue: VueCarte): void {
+    const c = this.ctx;
+    this.temps += dt;
+    const centre = TAILLE / 2;
+    const rayonCarte = centre - 4;
+
+    // La carte est centrée sur le joueur et se déplace avec lui. Elle est zoomée sur ses alentours :
+    // on voit un peu plus loin que la portée de détection, pas davantage.
+    const voulu = Math.min(MONDE_MAX, Math.max(58, vue.portee * 1.18));
+    this.rayonVue += (voulu - this.rayonVue) * Math.min(1, dt * 2);
+    const echelle = rayonCarte / this.rayonVue;
+    // Le haut de la carte est le large devant la plage de départ (comme on le voit en arrivant).
+    const X = (x: number) => centre - (x - vue.x) * echelle;
+    const Y = (z: number) => centre - (z - vue.z) * echelle;
+    // Le centre de l'île, là où il tombe sur la carte.
+    const ix = X(0);
+    const iy = Y(0);
+
+    c.clearRect(0, 0, TAILLE, TAILLE);
+    c.save();
+    c.beginPath();
+    c.arc(centre, centre, rayonCarte, 0, Math.PI * 2);
+    c.clip();
+
+    // La mer, plus sombre vers le large.
+    const mer = c.createRadialGradient(ix, iy, RAYON_RIVAGE * echelle, ix, iy, LARGE_MAX * echelle);
+    mer.addColorStop(0, '#3fc4d6');
+    mer.addColorStop(0.35, '#1c86c4');
+    mer.addColorStop(1, '#0c4f8a');
+    c.fillStyle = mer;
+    c.fillRect(0, 0, TAILLE, TAILLE);
+
+    // Limites des zones : le large, puis la haute mer.
+    c.setLineDash([4, 4]);
+    c.lineWidth = 1;
+    for (const [rayon, couleur] of [[BORD_MAX, 'rgba(255,214,10,0.7)'], [LARGE_MAX, 'rgba(230,57,70,0.75)']] as const) {
+      c.strokeStyle = couleur;
+      // (La limite d'une zone contourne les deux lobes de l'île : ce n'est pas un cercle.)
+      c.beginPath();
+      for (let i = 0; i <= 90; i++) {
+        const a = (i / 90) * Math.PI * 2;
+        const r = rayonZone(a, rayon);
+        c.lineTo(X(Math.sin(a) * r), Y(Math.cos(a) * r));
+      }
+      c.stroke();
+    }
+    c.setLineDash([]);
+
+    // L'île : écume, sable, herbe ; le ponton et la boutique.
+    // Le contour suit la vraie forme de l'île (anses et pointes).
+    const contour = (rayon: number, couleur: string) => {
+      c.fillStyle = couleur;
+      c.beginPath();
+      for (let i = 0; i < 72; i++) {
+        const a = (i / 72) * Math.PI * 2;
+        const r = rayon * formeIle(a);
+        c.lineTo(X(Math.sin(a) * r), Y(Math.cos(a) * r));
+      }
+      c.closePath();
+      c.fill();
+    };
+    const polygone = (points: [number, number][], couleur: string) => {
+      c.fillStyle = couleur;
+      c.beginPath();
+      for (const [x, z] of points) c.lineTo(X(x), Y(z));
+      c.closePath();
+      c.fill();
+    };
+    const rond = (x: number, z: number, rayon: number, couleur: string) => {
+      c.fillStyle = couleur;
+      c.beginPath();
+      c.arc(X(x), Y(z), Math.max(1.5, rayon * echelle), 0, Math.PI * 2);
+      c.fill();
+    };
+    polygone(CONTOUR_ECUME, 'rgba(255,255,255,0.55)');
+    polygone(CONTOUR_SABLE, '#f0dfa4');
+    // L'herbe : au cœur de chaque lobe.
+    contour(33, '#5dae4a');
+    rond(LOBE2.x, LOBE2.z, LOBE2.rayon - 27, '#5dae4a');
+    // La terre de l'ouest (écume, sable, herbe), et le pont qui y mène.
+    rond(LOBE3.x, LOBE3.z, LOBE3.rayon + 2, 'rgba(255,255,255,0.55)');
+    rond(LOBE3.x, LOBE3.z, LOBE3.rayon, '#f0dfa4');
+    rond(LOBE3.x, LOBE3.z, LOBE3.rayon - 27, '#5dae4a');
+    // Les îlots du large : sable clair, ou rochers gris.
+    for (const ilot of ILOTS) {
+      rond(ilot.x, ilot.z, ilot.rayon + 2, 'rgba(255,255,255,0.55)');
+      rond(ilot.x, ilot.z, ilot.rayon, ilot.rocheux ? '#8d8f94' : '#f0dfa4');
+    }
+    c.strokeStyle = '#8a5a2b';
+    c.lineWidth = Math.max(1.5, PONTONS[0].demiLargeur * 2 * echelle);
+    for (const ponton of PONTONS) {
+      c.beginPath();
+      c.moveTo(X(ponton.x), Y(ponton.z1));
+      c.lineTo(X(ponton.x), Y(ponton.z2));
+      c.stroke();
+    }
+    c.beginPath();
+    c.moveTo(X(PONT.x1), Y(PONT.z));
+    c.lineTo(X(PONT.x2), Y(PONT.z));
+    c.stroke();
+    const boutique = Math.max(4, 7 * echelle);
+    c.fillStyle = '#c1121f';
+    c.fillRect(X(BOUTIQUE.x) - boutique / 2, Y(BOUTIQUE.z) - boutique / 2, boutique, boutique);
+    // La maison du joueur, en bleu-vert.
+    c.fillStyle = '#2a9d8f';
+    c.fillRect(X(MAISON.x) - boutique / 2, Y(MAISON.z) - boutique / 2, boutique, boutique);
+    // Le restaurant (où l'on vend ses poissons), en orange.
+    c.fillStyle = '#f4a261';
+    c.fillRect(X(RESTAURANT.x) - boutique / 2, Y(RESTAURANT.z) - boutique / 2, boutique, boutique);
+
+    // Remous (toujours visibles : ce sont des repères) et bateaux.
+    c.strokeStyle = 'rgba(255,255,255,0.55)';
+    c.lineWidth = 1;
+    for (const r of vue.remous) {
+      c.beginPath();
+      c.arc(X(r.x), Y(r.z), Math.max(2.2, r.rayon * echelle), 0, Math.PI * 2);
+      c.stroke();
+    }
+    for (const b of vue.bateaux) dessinerBateau(c, X(b.x), Y(b.z), 13);
+
+    // --- Sonar ---
+    const jx = X(vue.x);
+    const jy = Y(vue.z);
+    const portee = vue.portee * echelle;
+    c.strokeStyle = 'rgba(140,255,190,0.35)';
+    c.lineWidth = 1;
+    c.beginPath();
+    c.arc(jx, jy, portee, 0, Math.PI * 2);
+    c.stroke();
+
+    if (!vue.onde) {
+      // À l'œil nu ou avec des lunettes, pas d'onde : on voit les poissons là où ils sont, en direct.
+      this.echos.clear();
+      this.rayonPrecedent = 0;
+      for (const b of this.bancs.liste) {
+        if (Math.hypot(b.x - vue.x, b.z - vue.z) > vue.portee) continue;
+        const poissons = this.bancs.reperes(b).filter((p) => Math.hypot(p.x - vue.x, p.z - vue.z) <= vue.portee);
+        if (poissons.length) this.echos.set(b, { eclat: 1, poissons });
+      }
+    }
+    // Le sonar, lui, envoie une onde qui part du joueur et grandit jusqu'à la portée, puis recommence.
+    const phase = (this.temps % PERIODE) / PERIODE;
+    const rayonOnde = Math.min(1, phase * 1.35) * vue.portee;
+    if (rayonOnde < this.rayonPrecedent) this.rayonPrecedent = 0; // nouvelle onde
+    let nouveaux = false;
+    for (const b of vue.onde ? this.bancs.liste : []) {
+      const d = Math.hypot(b.x - vue.x, b.z - vue.z);
+      // Le banc est touché quand l'onde le traverse (et seulement s'il reste des poissons à voir).
+      if (d <= vue.portee && d > this.rayonPrecedent && d <= rayonOnde) {
+        // L'onde « photographie » chaque poisson du banc là où il est à cet instant :
+        // d'une onde à l'autre, on les voit donc se déplacer.
+        const poissons = this.bancs.reperes(b);
+        if (poissons.length) {
+          this.echos.set(b, { eclat: 1, poissons });
+          nouveaux = true;
+        } else {
+          this.echos.delete(b);
+        }
+      }
+    }
+    this.rayonPrecedent = rayonOnde;
+    if (nouveaux) this.surEcho();
+    if (vue.onde && phase < 0.74) {
+      c.strokeStyle = `rgba(140,255,190,${0.9 * (1 - phase / 0.74)})`;
+      c.lineWidth = 2;
+      c.beginPath();
+      c.arc(jx, jy, rayonOnde * echelle, 0, Math.PI * 2);
+      c.stroke();
+    }
+
+    // Les échos : un petit poisson par poisson repéré, qui pâlit jusqu'à l'onde suivante.
+    for (const [b, echo] of this.echos) {
+      if (vue.onde) echo.eclat -= dt / (PERIODE * 1.25);
+      if (echo.eclat <= 0) {
+        this.echos.delete(b);
+        continue;
+      }
+      const teinte = b.zone === 'bord' ? '170,255,170' : b.zone === 'large' ? '255,232,100' : '255,165,95';
+      const zoom = 0.72 * Math.min(1.5, Math.max(0.8, echelle * 1.1));
+      const opacite = Math.min(1, echo.eclat * 1.4);
+      for (const p of echo.poissons) {
+        c.save();
+        c.translate(X(p.x), Y(p.z));
+        // Le poisson est dessiné la tête en haut, puis tourné dans le sens où il nage.
+        c.rotate(Math.atan2(-Math.sin(p.cap), Math.cos(p.cap)));
+        // La taille du dessin suit le poids estimé du poisson : un gobie est tout petit, un thon bien visible.
+        const taille = zoom * Math.min(1.5, Math.max(0.65, 0.86 + 0.16 * Math.log10(p.individu.poids)));
+        c.scale(taille, taille);
+        c.shadowColor = `rgba(${teinte},${opacite})`;
+        c.shadowBlur = 5;
+        c.fillStyle = `rgba(${teinte},${opacite})`;
+        c.beginPath();
+        c.ellipse(0, -1, 2.1, 4, 0, 0, Math.PI * 2);
+        c.fill();
+        c.beginPath();
+        c.moveTo(0, 2.2);
+        c.lineTo(2.6, 6);
+        c.lineTo(-2.6, 6);
+        c.closePath();
+        c.fill();
+        c.restore();
+      }
+    }
+
+    // L'appât au bout de la ligne : un petit point rouge cerclé de blanc, relié au pêcheur par un trait fin.
+    if (vue.appat) {
+      const ax = X(vue.appat.x);
+      const ay = Y(vue.appat.z);
+      c.strokeStyle = 'rgba(255,255,255,0.55)';
+      c.lineWidth = 1;
+      c.beginPath();
+      c.moveTo(jx, jy);
+      c.lineTo(ax, ay);
+      c.stroke();
+      c.fillStyle = '#e63946';
+      c.strokeStyle = '#ffffff';
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.arc(ax, ay, 3, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+    }
+
+    // Le joueur : une flèche qui pointe là où il regarde.
+    c.translate(jx, jy);
+    c.rotate(Math.atan2(Math.sin(vue.lacet), -Math.cos(vue.lacet)));
+    c.fillStyle = '#ffffff';
+    c.strokeStyle = '#14213d';
+    c.lineWidth = 1.5;
+    c.beginPath();
+    c.moveTo(0, -7);
+    c.lineTo(5, 6);
+    c.lineTo(0, 3);
+    c.lineTo(-5, 6);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    c.restore();
+
+    // Cadre.
+    c.strokeStyle = '#ffd166';
+    c.lineWidth = 3;
+    c.beginPath();
+    c.arc(centre, centre, rayonCarte, 0, Math.PI * 2);
+    c.stroke();
+
+    // Le vent : une pastille hors du radar, en haut à gauche. Sa flèche pointe là où il souffle ; elle
+    // s'allonge et vire au jaune puis à l'orange quand il forcit, et frémit dans les rafales.
+    {
+      const c = this.ctxVent;
+      const force = VENT.force;
+      const px = TAILLE_VENT / 2;
+      const py = TAILLE_VENT / 2;
+      const rayon = 14;
+      c.clearRect(0, 0, TAILLE_VENT, TAILLE_VENT);
+      c.fillStyle = 'rgba(8, 28, 52, 0.92)';
+      c.strokeStyle = '#ffd166';
+      c.lineWidth = 2;
+      c.beginPath();
+      c.arc(px, py, rayon, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      if (force < 0.08) {
+        // Calme plat : un simple point.
+        c.fillStyle = '#bfe9ff';
+        c.beginPath();
+        c.arc(px, py, 2.2, 0, Math.PI * 2);
+        c.fill();
+      } else {
+        c.save();
+        c.translate(px, py);
+        // (Sur la carte, +x est à gauche et +z en haut.)
+        c.rotate(Math.atan2(-VENT.x, VENT.z) + Math.sin(this.temps * 2.3) * 0.07 * (0.3 + VENT.rafale));
+        const longueur = 5.5 + 5 * Math.min(1, force * 1.2);
+        c.fillStyle = force > 0.78 ? '#ff8a5c' : force > 0.5 ? '#ffd166' : '#bfe9ff';
+        c.beginPath();
+        c.moveTo(0, -longueur);
+        c.lineTo(4.6, -longueur + 5.5);
+        c.lineTo(1.5, -longueur + 4.6);
+        c.lineTo(1.5, longueur);
+        c.lineTo(-1.5, longueur);
+        c.lineTo(-1.5, -longueur + 4.6);
+        c.lineTo(-4.6, -longueur + 5.5);
+        c.closePath();
+        c.fill();
+        c.restore();
+      }
+      // (Au survol, le détail en toutes lettres.)
+      const detail = force < 0.08 ? 'Vent : calme plat' : `Vent : ${nomVent(force).toLowerCase()}, ${vitesseVent(force)} km/h, vient ${origineVent()}`;
+      if (this.toileVent.title !== detail) this.toileVent.title = detail;
+    }
+  }
+}

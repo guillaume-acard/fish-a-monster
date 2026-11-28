@@ -1,0 +1,885 @@
+// Les effets de shader : la mer, le ciel, le vent dans les plantes, le sable et les reflets sous l'eau.
+import * as THREE from 'three';
+import { GLSL_DISTANCE_ILE } from './ile';
+import { UNIFORMES_VENT } from './vent';
+import { COUCHE, ECHELLE_RAPPORT, GLSL_MATIERES, TEXTURE_MATIERES } from './textures';
+
+/** Horloge partagée par tous les shaders (en secondes). */
+export const horloge = { value: 0 };
+
+/** Direction de la lumière principale : le soleil le jour, la lune la nuit (sert aux reflets et aux ombres). */
+export const DIRECTION_SOLEIL = new THREE.Vector3(75, 85, 50).normalize();
+/** Positions du soleil et de la lune dans le ciel (le soleil peut être sous l'horizon). */
+export const SOLEIL_CIEL = DIRECTION_SOLEIL.clone();
+export const LUNE_CIEL = new THREE.Vector3(-0.6, -0.7, -0.4).normalize();
+
+/** Ambiance du moment de la journée, partagée par les shaders (mise à jour par le cycle jour/nuit). */
+export const AMBIANCE = {
+  /** 1 en plein jour, faible la nuit. */
+  lumiere: { value: 1 },
+  /** 0 le jour, 1 en pleine nuit. */
+  nuit: { value: 0 },
+  /** Couleur de la lumière qui se reflète sur l'eau (soleil blanc, couchant orangé, lune bleutée). */
+  couleurAstre: { value: new THREE.Color(1, 0.95, 0.82) },
+  /** Lunettes polarisées : 0 = sans, 1 = les reflets de l'eau sont très atténués (on voit mieux les poissons). */
+  polarise: { value: 0 },
+};
+export const CIEL = {
+  zenith: new THREE.Color(0x1c78dc),
+  horizon: new THREE.Color(0xc2e8fb),
+};
+
+const BRUIT = /* glsl */ `
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float bruit(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+             mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 p) {
+  float s = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 4; i++) {
+    s += a * bruit(p);
+    p = p * 2.03 + vec2(17.0, 9.0);
+    a *= 0.5;
+  }
+  return s;
+}
+`;
+
+/**
+ * Le ressac : toutes les 7 secondes environ, une vague monte sur le sable puis se retire (0 = retirée, 1 = au plus haut).
+ * Le front n'arrive pas partout en même temps le long de la plage.
+ */
+const RESSAC = /* glsl */ `
+float ressac(vec2 p, float t) {
+  float decalage = bruit(p * 0.045) * 1.6;
+  float cycle = fract(t * 0.14 + decalage);
+  // La vague monte vite, reste un instant, puis redescend doucement.
+  return smoothstep(0.0, 0.28, cycle) * (1.0 - smoothstep(0.32, 0.95, cycle));
+}
+`;
+
+/** Hauteur des vagues (entre 0 et 1 environ) en un point de la mer : sert au relief ET aux reflets. */
+const VAGUES = /* glsl */ `
+uniform vec2 uVent;
+uniform float uForceVent;
+uniform float uDeriveVent;
+/** Un point de la mer dans le repère du vent : x le long du vent (les crêtes y avancent), y en travers. */
+vec2 repereVent(vec2 p) {
+  return vec2(dot(p, uVent) - uDeriveVent, dot(p, vec2(-uVent.y, uVent.x)));
+}
+/**
+ * Les vaguelettes que le vent fait déferler. Chacune a sa vie : elle se forme, monte en avançant sous le vent,
+ * s'écroule en un mouton d'écume, puis l'écume reste sur place et se défait. La mer est découpée en cases
+ * (dans le repère du vent) ; chaque case porte au plus une vaguelette à la fois, à un endroit et un moment
+ * tirés au sort, et il y en a d'autant plus que le vent est fort.
+ * Renvoie (hauteur de la bosse, écume, usure de l'écume), chacune de 0 à 1.
+ */
+vec3 vagueMouton(vec2 p, float t) {
+  vec2 q = vec2(dot(p, uVent), dot(p, vec2(-uVent.y, uVent.x)));
+  float colonne = floor(q.x / 8.0);
+  // (Chaque colonne est décalée, pour qu'on ne voie pas de quadrillage.)
+  q.y += hash21(vec2(colonne, 3.7)) * 14.0;
+  vec2 cellule = vec2(colonne, floor(q.y / 14.0));
+  vec2 f = vec2(q.x - (colonne + 0.5) * 8.0, q.y - (cellule.y + 0.5) * 14.0);
+  // Sa vie dure quelques secondes ; à chaque nouvelle vie, tout est retiré au sort.
+  float duree = 4.5 + 3.5 * hash21(cellule + 1.3);
+  float temps = t / duree + hash21(cellule + 7.9) * 10.0;
+  float numero = floor(temps);
+  float age = temps - numero;
+  vec2 graine = cellule + vec2(numero * 0.37, -numero * 0.71);
+  float r1 = hash21(graine + 3.1);
+  float r2 = hash21(graine + 8.7);
+  float r3 = hash21(graine + 5.5);
+  float r4 = hash21(graine + 12.9);
+  float actif = step(r3, smoothstep(0.1, 0.3, uForceVent) * mix(0.2, 0.9, uForceVent));
+  // Elle avance sous le vent en montant, puis ralentit et s'arrête là où elle s'écroule.
+  vec2 centre = (vec2(r1, r2) - 0.5) * vec2(1.4, 3.0);
+  centre.x += 2.2 * (smoothstep(0.0, 0.75, age) - 0.5);
+  vec2 d = (f - centre) / vec2(0.55 + 0.35 * r4, 1.5 + 1.1 * r1);
+  // Sa face avant est plus raide que son dos, et ses bouts traînent en arrière : un croissant.
+  if (d.x > 0.0) d.x *= 1.6;
+  d.x += 0.22 * d.y * d.y;
+  float forme = max(0.0, 1.0 - dot(d, d) * 0.25);
+  forme *= forme * smoothstep(4.0, 3.4, abs(f.x)) * smoothstep(7.0, 6.2, abs(f.y));
+  float monte = smoothstep(0.0, 0.4, age) * (1.0 - smoothstep(0.5, 0.9, age));
+  // L'écume naît en un mince liseré le long de la crête quand la vague casse, puis s'élargit sur son dos.
+  // (On renvoie un champ doux : c'est le bruit des bulles, côté couleur, qui en déchiquette le bord.)
+  float ouverture = smoothstep(0.3, 0.62, age);
+  vec2 l = vec2(d.x / mix(0.16, 1.0, ouverture), d.y / mix(1.2, 1.75, ouverture));
+  float ecume = max(0.0, 1.0 - dot(l, l)) * smoothstep(0.28, 0.36, age) * forme * 2.0 * actif;
+  return vec3(forme * monte * actif, ecume, smoothstep(0.55, 1.0, age));
+}
+float vagues(vec2 p, float t) {
+  // Le clapot : de courtes vagues serrées, allongées en travers du vent, d'autant plus creuses qu'il souffle.
+  vec2 pv = repereVent(p);
+  float clapot = bruit(pv * vec2(0.5, 0.2)) * 0.65 + bruit(pv * vec2(1.1, 0.45) + 13.0) * 0.35;
+  float h = bruit(p * 0.16 + vec2(t * 0.20, t * 0.13)) * 0.48;
+  h += bruit(p * 0.45 + vec2(t * 0.10, t * 0.22)) * 0.25;
+  h += bruit(p * 1.25 + vec2(t * 0.30, t * 0.12)) * 0.09;
+  // La houle : deux trains de longues vagues qui se croisent.
+  h += (sin(dot(p, vec2(0.10, 0.07)) + t * 0.65) * 0.5 + 0.5) * 0.15;
+  h += (sin(dot(p, vec2(-0.05, 0.16)) + t * 0.85) * 0.5 + 0.5) * 0.11;
+  // (Les creux sont plus marqués que les crêtes : la surface retombe en cuvettes arrondies entre deux vagues.)
+  h -= 0.1;
+  h = h < 0.5 ? 0.5 - 0.5 * pow(1.0 - 2.0 * max(h, 0.0), 0.8) : h;
+  h += (clapot - 0.5) * 0.22 * uForceVent;
+  return h;
+}
+`;
+
+/**
+ * La mer : de vraies vagues en relief autour du joueur, reflet du ciel et des nuages, éclats du soleil,
+ * eau claire et transparente près de la plage puis turquoise puis bleu profond, filets de lumière
+ * dans les petits fonds, écume qui va et vient sur le rivage et moutons sur les crêtes.
+ */
+/** La forme de l'île, comme formeIle() dans world.ts (à garder identiques). */
+const FORME_ILE = /* glsl */ `
+float formeIle(vec2 p) {
+  float angle = atan(p.x, p.y);
+  float ecart = mod(abs(angle + 0.2), 6.2831853);
+  if (ecart > 3.14159265) ecart = 6.2831853 - ecart;
+  float libre = smoothstep(0.95, 1.7, ecart);
+  float n = 0.13 * sin(2.0 * angle + 0.6) + 0.09 * sin(3.0 * angle + 2.1) + 0.05 * sin(5.0 * angle + 4.0) + 0.025 * sin(8.0 * angle + 1.0);
+  if (n > 0.0) n *= 0.35;
+  else n *= 1.25;
+  return 1.0 + libre * n;
+}
+${GLSL_DISTANCE_ILE}
+`;
+
+export function materiauEau(rayonRivage: number): THREE.ShaderMaterial {
+  const materiau = new THREE.ShaderMaterial({
+    transparent: true,
+    fog: true,
+    uniforms: THREE.UniformsUtils.merge([
+      THREE.UniformsLib.fog,
+      {
+        uSoleil: { value: DIRECTION_SOLEIL },
+        uRivage: { value: rayonRivage },
+        uClair: { value: new THREE.Color(0x9cf0e0) },
+        uPeuProfond: { value: new THREE.Color(0x2fcfd0) },
+        uProfond: { value: new THREE.Color(0x0a5fae) },
+        uAbysse: { value: new THREE.Color(0x06407f) },
+        uZenith: { value: CIEL.zenith },
+        uHorizon: { value: CIEL.horizon },
+      },
+    ]),
+    vertexShader: /* glsl */ `
+      uniform float uTemps;
+      uniform float uRivage;
+      varying vec3 vMonde;
+      varying float vCrete;
+      #include <fog_pars_vertex>
+      ${FORME_ILE}
+      ${BRUIT}
+      ${VAGUES}
+      ${RESSAC}
+      void main() {
+        vec4 monde = modelMatrix * vec4(position, 1.0);
+        // Les vagues soulèvent vraiment la surface près du joueur ; elles s'aplatissent
+        // au loin (où on ne verrait pas le relief) et tout près du sable.
+        float bord = distanceIle(monde.xz) - uRivage;
+        float loin = length(monde.xz - cameraPosition.xz);
+        float h = vagues(monde.xz, uTemps);
+        // (Par vent fort, la mer se creuse.)
+        float ampleur = (0.34 + 0.26 * uForceVent) * smoothstep(1.5, 16.0, bord) * exp(-loin * 0.011);
+        monde.y += (h - 0.5) * ampleur;
+        // Chaque mouton est porté par une vraie petite vague qui se soulève.
+        monde.y += vagueMouton(monde.xz, uTemps).x * 0.3 * smoothstep(16.0, 62.0, bord) * exp(-loin * 0.018);
+        // Au bord, l'eau monte et descend sur le sable en pente douce.
+        monde.y += 0.1 * ressac(monde.xz, uTemps) * (1.0 - smoothstep(3.0, 12.0, bord));
+        vCrete = h;
+        vMonde = monde.xyz;
+        vec4 mvPosition = viewMatrix * monde;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTemps;
+      uniform float uRivage;
+      ${FORME_ILE}
+      uniform vec3 uSoleil;
+      uniform vec3 uClair;
+      uniform vec3 uPeuProfond;
+      uniform vec3 uProfond;
+      uniform vec3 uAbysse;
+      uniform vec3 uZenith;
+      uniform vec3 uHorizon;
+      uniform float uLumiere;
+      uniform float uPolarise;
+      uniform vec3 uCouleurAstre;
+      uniform vec2 uDeriveNuages;
+      uniform float uCouverture;
+      varying vec3 vMonde;
+      varying float vCrete;
+      #include <fog_pars_fragment>
+      ${BRUIT}
+      ${VAGUES}
+      ${RESSAC}
+
+      void main() {
+        vec2 p = vMonde.xz;
+        float t = uTemps;
+        vec3 versOeil = cameraPosition - vMonde;
+        float eloignement = length(versOeil);
+        vec3 v = versOeil / eloignement;
+        float pres = exp(-eloignement * 0.006);
+
+        float d = distanceIle(p);
+        float bord = d - uRivage;
+
+        // Pente des vagues, adoucie au loin pour éviter le scintillement.
+        float e = 0.28;
+        float h = vagues(p, t);
+        float hx = vagues(p + vec2(e, 0.0), t);
+        float hz = vagues(p + vec2(0.0, e), t);
+        float relief = 2.2 * exp(-eloignement * 0.005);
+        vec2 pente = vec2(hx - h, hz - h) / e * relief;
+        // La bosse des moutons : elle penche la surface, qui prend donc la lumière d'un côté et l'ombre de l'autre.
+        float portee = smoothstep(16.0, 62.0, bord) * exp(-eloignement * 0.0028);
+        vec3 mouton = vagueMouton(p, t);
+        float bosse = mouton.x;
+        vec2 penteBosse = vec2(vagueMouton(p + vec2(e, 0.0), t).x - bosse, vagueMouton(p + vec2(0.0, e), t).x - bosse) / e * 0.9 * portee;
+        pente += penteBosse;
+        // Petites rides serrées par-dessus, visibles de près : elles accrochent les éclats de soleil.
+        vec2 rides = vec2(
+          bruit(p * 2.6 + vec2(t * 0.38, -t * 0.28)) - bruit(p * 2.6 + vec2(t * 0.38, -t * 0.28) + vec2(0.3, 0.0)),
+          bruit(p * 2.6 + vec2(t * 0.38, -t * 0.28)) - bruit(p * 2.6 + vec2(t * 0.38, -t * 0.28) + vec2(0.0, 0.3))
+        ) * 0.7 * exp(-eloignement * 0.03);
+        vec3 n = normalize(vec3(-pente.x + rides.x, 1.0, -pente.y + rides.y));
+
+        // Profondeur : eau presque claire sur le sable, turquoise, puis bleu de plus en plus sombre.
+        float profondeur = smoothstep(0.0, 24.0, bord);
+        vec3 eau = mix(uClair, uPeuProfond, smoothstep(0.0, 6.0, bord));
+        eau = mix(eau, uProfond, smoothstep(3.0, 30.0, bord));
+        eau = mix(eau, uAbysse, smoothstep(60.0, 260.0, bord));
+        // Le fond n'est pas une pente régulière. Il descend par paliers (un tombant vers le large, un autre vers la
+        // haute mer), dont le bord serpente ; et il y a des fosses plus sombres et des hauts-fonds de sable clair.
+        float fonds = fbm(p * 0.011 + 4.0);
+        float bosses = fbm(p * 0.028 - 9.0);
+        float tombant = bord + (fonds - 0.5) * 70.0;
+        float palier = 0.5 * smoothstep(32.0, 58.0, tombant) + 0.5 * smoothstep(170.0, 225.0, tombant);
+        float fosse = smoothstep(0.52, 0.72, bosses) * smoothstep(14.0, 45.0, bord);
+        float hautFond = smoothstep(0.5, 0.3, bosses) * smoothstep(10.0, 30.0, bord) * (1.0 - smoothstep(120.0, 240.0, bord));
+        eau = mix(eau, eau * vec3(0.62, 0.78, 0.9), 0.55 * palier);
+        eau = mix(eau, uAbysse, 0.45 * fosse);
+        eau = mix(eau, uPeuProfond, 0.3 * hautFond);
+        // Les crêtes laissent passer la lumière : elles sont plus claires et plus vertes.
+        eau += vec3(0.02, 0.16, 0.13) * smoothstep(0.5, 0.95, h) * (0.4 + 0.6 * pres);
+        // (Pareil pour la vague qui porte un mouton : son dos mince est plus clair, son pied plus sombre.)
+        eau += vec3(0.02, 0.15, 0.12) * bosse * portee * 0.4;
+        eau *= 1.0 - 0.22 * portee * smoothstep(0.0, 0.3, bosse) * (1.0 - smoothstep(0.3, 0.7, bosse));
+        // (Le fond des creux est plus sombre, le haut des vagues plus clair : c'est ce qui donne le relief de loin.)
+        eau *= (0.68 + 0.5 * h) * mix(0.1, 1.0, uLumiere);
+
+        // Filets de lumière qui dansent dans les petits fonds.
+        vec2 q = p * 0.55;
+        for (int i = 0; i < 2; i++) {
+          q += vec2(sin(q.y * 1.7 + t * 0.8), cos(q.x * 1.9 - t * 0.6)) * 0.6;
+        }
+        float filets = pow(0.5 + 0.5 * sin(q.x + q.y), 7.0);
+        eau += vec3(0.5, 0.6, 0.5) * filets * (1.0 - smoothstep(4.0, 26.0, bord)) * 0.45 * pres * uLumiere;
+
+        // Reflet du ciel et des nuages, plus fort quand on regarde l'eau de loin.
+        // Avec des lunettes polarisées, les reflets sont très atténués : on voit sous la surface.
+        float fresnel = (0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 4.0)) * (1.0 - 0.6 * uPolarise);
+        vec3 r = reflect(-v, n);
+        vec3 ciel = mix(uHorizon, uZenith, pow(clamp(r.y, 0.0, 1.0), 0.5));
+        float seuilNuages = mix(0.6, 0.39, uCouverture);
+        float nuages = smoothstep(seuilNuages, seuilNuages + 0.22, fbm(r.xz / (abs(r.y) + 0.14) * 1.3 + uDeriveNuages));
+        ciel = mix(ciel, vec3(0.97) * uLumiere, nuages * 0.6);
+        vec3 couleur = mix(eau, ciel, fresnel * 0.5);
+        couleur *= 0.8 + 0.32 * max(dot(n, uSoleil), 0.0);
+
+        // Éclats du soleil : un reflet large et doux, plus de petites étincelles sur les rides.
+        vec3 demi = normalize(uSoleil + v);
+        float brillance = max(dot(n, demi), 0.0);
+        couleur += uCouleurAstre * (pow(brillance, 340.0) * 2.4 + pow(brillance, 60.0) * 0.12);
+
+        // Écume : une frange qui respire sur le rivage, des rouleaux qui avancent vers la plage,
+        // et des moutons sur les plus hautes crêtes. Sa texture est faite de petites bulles.
+        float ondule = bruit(p * 0.22 + t * 0.08);
+        float bulles = 0.55 + 0.45 * bruit(p * 2.6 + t * 0.5);
+        // La frange d'écume suit le bord de la vague qui monte sur le sable puis se retire.
+        float front = 0.6 - 3.2 * ressac(p, t);
+        float frange = (1.0 - smoothstep(0.0, 1.6, bord - front)) * (0.55 + 0.45 * ressac(p, t + 0.4));
+        float rouleaux = smoothstep(0.78, 1.0, sin(bord * 1.0 + t * 1.2 + ondule * 5.0)) * (1.0 - smoothstep(1.5, 7.0, bord));
+        // Traînée d'écume laissée derrière chaque rouleau : un réseau de fines lignes blanches.
+        float reseau = 1.0 - smoothstep(0.0, 0.09, abs(fbm(p * 0.9 + vec2(t * 0.15, -t * 0.1)) - 0.5));
+        // Ce réseau n'existe que par endroits (sinon ses boucles fermées dessinent un puzzle), et seulement vu de près :
+        // de loin, il laisse la place à de larges nappes d'écume floues, sans contour.
+        float trous = smoothstep(0.4, 0.65, bruit(p * 0.31 + vec2(-t * 0.05, t * 0.04)));
+        float presEcume = exp(-eloignement * 0.035);
+        float nappes = smoothstep(0.5, 0.85, fbm(p * 0.22 + vec2(t * 0.03, -t * 0.02)));
+        float trainee = (reseau * trous * presEcume * 0.4 + nappes * (1.0 - presEcume) * 0.16) * (1.0 - smoothstep(2.0, 16.0, bord));
+        vec2 pv = repereVent(p);
+        float grain = bruit(p * 3.1 + t * 0.3);
+        // Sur les plus hautes vagues, pas de nappe blanche : seulement des filets d'écume étirés par le vent.
+        // (Le motif est tordu par un second bruit : sans cela, on verrait la grille du bruit en barres droites.)
+        vec2 tordu = pv + (vec2(bruit(p * 0.6 + 2.0), bruit(p * 0.6 + 9.0)) - 0.5) * 2.4;
+        float meches = bruit(tordu * vec2(0.8, 2.1) + 3.0) * 0.6 + bruit(tordu * vec2(1.9, 4.3) + 11.0) * 0.4;
+        float filetsEcume = smoothstep(0.5, 0.75, meches) * (0.35 + 0.65 * grain);
+        float moutons = smoothstep(0.78, 0.92, h) * (0.1 + 0.3 * uForceVent) * filetsEcume * exp(-eloignement * 0.004);
+        // Les moutons du vent : passé les petits fonds, la vaguelette qui s'écroule blanchit. Son écume reste
+        // ensuite sur place : elle se troue de plus en plus et disparaît.
+        float mousse = bruit(p * 1.9 + 5.0) * 0.55 + bruit(p * 4.6) * 0.45;
+        // Le bord de l'écume est déchiqueté : par endroits elle déborde, ailleurs elle manque.
+        float lambeaux = bruit(p * vec2(2.3, 2.3) + 21.0) * 0.6 + bruit(p * 6.1 + 4.0) * 0.4;
+        float nappe = smoothstep(0.2, 0.42, min(1.0, mouton.y) + (lambeaux - 0.5) * 0.55) * smoothstep(0.0, 0.12, mouton.y);
+        float moutonsVent = nappe * smoothstep(mouton.z * 1.1 - 0.1, mouton.z * 1.1 + 0.15, mousse) * (0.7 + 0.3 * grain);
+        moutonsVent *= portee;
+        moutons = max(moutons, moutonsVent * 0.9);
+        float ecume = clamp(frange * 0.9 + rouleaux * 0.4 + trainee, 0.0, 1.0) * bulles;
+        // Le bout de la vague sur le sable : là où il ne reste qu'un film d'eau, elle finit en dentelle
+        // d'écume qui se défait, au lieu de s'arrêter net. On recalcule la hauteur du sable (comme
+        // hauteurTerrain) pour connaître l'épaisseur d'eau.
+        float penteSable = clamp((d - 35.0) / 25.0, 0.0, 1.0);
+        float solSable = d < uRivage
+          ? 2.0 * (1.0 - penteSable * penteSable * (3.0 - 2.0 * penteSable)) + 0.16 * sin(p.x * 0.33) * cos(p.y * 0.29) * sin(3.14159 * penteSable)
+          : -4.0 * min(1.0, (d - uRivage) / 20.0);
+        float epaisseur = vMonde.y - solSable;
+        float dentelle = bruit(p * 2.4 + vec2(t * 0.25, -t * 0.2)) * 0.55 + bruit(p * 7.0 - vec2(t * 0.35)) * 0.45;
+        float lisiere = 1.0 - smoothstep(0.0, 0.03 + 0.06 * dentelle, epaisseur);
+        ecume = max(ecume, lisiere * (0.45 + 0.55 * smoothstep(0.25, 0.7, dentelle)));
+        ecume = clamp(ecume + moutons * bulles * 1.4, 0.0, 1.0);
+        // L'écume d'un mouton a du volume : éclatante du côté du soleil, bleutée dans l'ombre de sa vague.
+        float jourMouton = clamp(dot(penteBosse, uSoleil.xz) * -0.3, -0.3, 0.06) * moutonsVent;
+        vec3 blanc = vec3(mix(0.22, 1.0, uLumiere)) * (vec3(1.0) + vec3(1.0, 0.85, 0.65) * jourMouton);
+        couleur = mix(couleur, blanc, ecume);
+
+        // L'eau est claire : on voit les poissons qui nagent dessous (encore mieux avec des lunettes polarisées).
+        // (Plus il y a de fond, moins on voit au travers.)
+        float alpha = (mix(0.28, 0.72, profondeur) + 0.1 * palier + 0.12 * fosse - 0.1 * hautFond) * (1.0 - 0.45 * uPolarise);
+        alpha = max(alpha, max(ecume, fresnel * 0.7));
+        // Tout au bord, le film d'eau se troue et disparaît : la limite devient irrégulière et douce.
+        alpha *= smoothstep(-0.002, 0.006 + 0.03 * dentelle * dentelle, epaisseur);
+        gl_FragColor = vec4(couleur, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }
+    `,
+  });
+  materiau.uniforms.uTemps = horloge; // après la fusion, qui copie les valeurs
+  materiau.uniforms.uLumiere = AMBIANCE.lumiere;
+  materiau.uniforms.uPolarise = AMBIANCE.polarise;
+  materiau.uniforms.uCouleurAstre = AMBIANCE.couleurAstre;
+  Object.assign(materiau.uniforms, UNIFORMES_VENT);
+  return materiau;
+}
+
+/** Le ciel : dégradé, soleil avec son halo, lune et étoiles la nuit, nuages qui dérivent, le tout calculé par shader. */
+export function materiauCiel(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      uTemps: horloge,
+      uSoleil: { value: SOLEIL_CIEL },
+      uLune: { value: LUNE_CIEL },
+      uZenith: { value: CIEL.zenith },
+      uHorizon: { value: CIEL.horizon },
+      uNuit: AMBIANCE.nuit,
+      uLumiere: AMBIANCE.lumiere,
+      ...UNIFORMES_VENT,
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vDirection;
+      void main() {
+        vDirection = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTemps;
+      uniform vec3 uSoleil;
+      uniform vec3 uLune;
+      uniform vec3 uZenith;
+      uniform vec3 uHorizon;
+      uniform float uNuit;
+      uniform float uLumiere;
+      uniform vec2 uVent;
+      uniform float uForceVent;
+      uniform vec2 uDeriveNuages;
+      uniform float uCouverture;
+      varying vec3 vDirection;
+      ${BRUIT}
+
+      void main() {
+        vec3 d = normalize(vDirection);
+        float hauteur = max(d.y, 0.0);
+        vec3 couleur = mix(uHorizon, uZenith, pow(hauteur, 0.55));
+
+        // Étoiles : de petits points qui scintillent, seulement la nuit.
+        if (uNuit > 0.01 && d.y > 0.0) {
+          vec2 sp = vec2(atan(d.z, d.x), asin(clamp(d.y, -1.0, 1.0))) * 110.0;
+          vec2 cellule = floor(sp);
+          float h = hash21(cellule);
+          if (h > 0.982) {
+            vec2 centre = cellule + 0.5 + (vec2(hash21(cellule + 7.0), hash21(cellule + 13.0)) - 0.5) * 0.6;
+            float eclat = 1.0 - smoothstep(0.0, 0.24, length(sp - centre));
+            // Un scintillement lent et léger, comme les vraies étoiles : chacune à son rythme, sur plusieurs secondes.
+            float scintille = 0.8 + 0.2 * sin(uTemps * (0.25 + h * 0.6) + h * 40.0);
+            couleur += vec3(0.85, 0.92, 1.0) * eclat * scintille * uNuit * smoothstep(0.0, 0.2, d.y) * (h - 0.982) * 55.0;
+          }
+        }
+
+        // Une étoile filante, de temps en temps : un trait de lumière qui traverse un coin du ciel en moins
+        // d'une seconde. (Le temps est découpé en tranches de 11 s ; une sur neuf environ en a une.)
+        if (uNuit > 0.5 && d.y > 0.05) {
+          float tranche = floor(uTemps / 11.0);
+          float age = uTemps - tranche * 11.0;
+          float duree = 0.55 + 0.4 * hash21(vec2(tranche, 4.2));
+          if (hash21(vec2(tranche, 9.1)) < 0.11 && age < duree) {
+            float azimut = hash21(vec2(tranche, 1.7)) * 6.2831853;
+            float site = 0.5 + 0.7 * hash21(vec2(tranche, 2.9));
+            vec3 depart = vec3(cos(azimut) * cos(site), sin(site), sin(azimut) * cos(site));
+            // Elle file en biais, vers le bas.
+            float biais = azimut + 1.2 + 2.0 * hash21(vec2(tranche, 6.3));
+            vec3 course = normalize(vec3(cos(biais), -0.55 - 0.5 * hash21(vec2(tranche, 7.7)), sin(biais)));
+            vec3 tete = normalize(depart + course * (0.42 * age / duree));
+            // La traînée s'allonge derrière la tête, puis tout s'éteint.
+            float longueur = 0.11 * smoothstep(0.0, 0.25, age / duree);
+            vec3 ecart = d - tete;
+            float le = clamp(dot(ecart, -course) / max(longueur, 0.0001), 0.0, 1.0);
+            float ecartTrait = length(ecart + course * longueur * le);
+            float trait = (1.0 - smoothstep(0.0, 0.0028, ecartTrait)) * pow(1.0 - le, 1.6);
+            float vie = smoothstep(0.0, 0.12, age / duree) * (1.0 - smoothstep(0.6, 1.0, age / duree));
+            couleur += vec3(0.9, 0.95, 1.0) * trait * vie * 1.6 * uNuit * smoothstep(0.05, 0.25, d.y);
+          }
+        }
+
+        // Soleil : halo, lueur orangée quand il est bas, et disque.
+        float jour = smoothstep(-0.12, 0.04, uSoleil.y);
+        float s = max(dot(d, uSoleil), 0.0);
+        couleur += vec3(1.0, 0.6, 0.3) * pow(s, 6.0) * 0.4 * (1.0 - smoothstep(0.0, 0.35, uSoleil.y)) * jour;
+        couleur += vec3(1.0, 0.85, 0.55) * (pow(s, 300.0) * 1.2 + pow(s, 18.0) * 0.22) * jour;
+        couleur += vec3(1.0, 0.97, 0.85) * smoothstep(0.9988, 0.9995, s) * 5.0 * jour;
+
+        // Lune : un disque pâle avec ses taches, et un halo bleuté.
+        float l = max(dot(d, uLune), 0.0);
+        float visible = smoothstep(-0.04, 0.04, uLune.y);
+        float disque = smoothstep(0.99935, 0.99955, l) * visible;
+        float taches = 0.82 + 0.18 * bruit(d.xz * 900.0);
+        couleur = mix(couleur, vec3(0.93, 0.95, 1.0) * 1.5 * taches, disque);
+        couleur += vec3(0.55, 0.65, 1.0) * pow(l, 90.0) * 0.25 * uNuit * visible;
+
+        if (d.y > 0.01) {
+          // Très haut, un voile de nuages fins : des filaments étirés dans le lit du vent, qui filent plus vite
+          // que les nuages d'en bas. Presque rien par temps calme, de longues traînées quand il souffle.
+          vec2 haut = d.xz / (d.y + 0.3) * 0.8 + uDeriveNuages * 1.7 + 31.0;
+          vec2 lit = vec2(dot(haut, uVent), dot(haut, vec2(-uVent.y, uVent.x)));
+          float filaments = fbm(lit * vec2(0.5, 2.6)) * 0.6 + fbm(lit * vec2(1.3, 5.5) + 9.0) * 0.4;
+          float voile = smoothstep(0.42, 0.66, filaments) * smoothstep(0.3, 0.6, bruit(haut * 0.35 + 4.0)) * (0.08 + 0.8 * uForceVent + 0.2 * uCouverture);
+          vec3 teinteVoile = mix(vec3(0.1, 0.12, 0.2), vec3(1.0), clamp(uLumiere, 0.0, 1.0));
+          teinteVoile = mix(teinteVoile, uHorizon * 1.2, 0.5 * (1.0 - abs(uLumiere * 2.0 - 1.0)) * (1.0 - uNuit));
+          couleur = mix(couleur, teinteVoile, clamp(voile, 0.0, 0.6) * smoothstep(0.02, 0.25, d.y) * mix(1.0, 0.5, uNuit));
+
+          // Les nuages : ils dérivent avec le vent, et le ciel se couvre davantage quand il forcit.
+          vec2 uv = d.xz / (d.y + 0.14) * 1.3 + uDeriveNuages;
+          float n = fbm(uv);
+          float seuil = mix(0.6, 0.39, uCouverture);
+          float nuage = smoothstep(seuil, seuil + 0.22, n);
+          // Le cœur du nuage est un peu plus gris (plus encore par temps couvert), le bord éclairé par le soleil est blanc.
+          float lumiere = clamp((n - fbm(uv + uSoleil.xz * 0.12)) * 3.0 + 0.75, 0.0, 1.0);
+          vec3 teinte = mix(mix(vec3(0.78, 0.84, 0.93), vec3(0.62, 0.67, 0.75), uCouverture * 0.7), vec3(1.0), lumiere);
+          // Sombres la nuit, teintés de rose et d'orange au lever et au coucher du soleil.
+          teinte = mix(vec3(0.07, 0.09, 0.15), teinte, clamp(uLumiere, 0.0, 1.0));
+          teinte = mix(teinte, uHorizon * 1.15, 0.45 * (1.0 - abs(uLumiere * 2.0 - 1.0)) * (1.0 - uNuit));
+          couleur = mix(couleur, teinte, nuage * smoothstep(0.01, 0.2, d.y) * mix(0.95, 0.6, uNuit));
+        }
+
+        gl_FragColor = vec4(couleur, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Relief : le code « couleur » d'un matériau range une hauteur dans `gRelief` (0 = creux, 1 = bosse)
+ * et une force dans `gForceRelief` ; ce morceau incline ensuite la surface en conséquence,
+ * ce qui fait jouer la lumière sur les creux et les bosses sans ajouter de triangles.
+ */
+const DECLARATIONS_RELIEF = 'float gRelief = 0.0;\nfloat gForceRelief = 0.0;';
+const NORMALE_RELIEF = /* glsl */ `
+  {
+    vec3 surface = -vViewPosition;
+    vec3 dpx = dFdx(surface);
+    vec3 dpy = dFdy(surface);
+    float dhx = dFdx(gRelief) * gForceRelief;
+    float dhy = dFdy(gRelief) * gForceRelief;
+    vec3 r1 = cross(dpy, normal);
+    vec3 r2 = cross(normal, dpx);
+    float det = dot(dpx, r1);
+    vec3 pente = sign(det) * (dhx * r1 + dhy * r2);
+    normal = normalize(abs(det) * normal - pente);
+  }
+`;
+
+interface Greffe {
+  /** Nom unique : deux greffes différentes ne doivent pas partager le même programme. */
+  cle: string;
+  declarationsSommet?: string;
+  /** Code inséré après le calcul de `transformed` (position locale du sommet). */
+  sommet?: string;
+  declarationsFragment?: string;
+  /** Code inséré après le calcul de `diffuseColor`. */
+  fragment?: string;
+  /** Code inséré après le calcul de `normal` (pour creuser un relief dans la surface). */
+  normale?: string;
+  /** Le fragment lit les textures des matières avec `matiere(uv, couche)`. */
+  matieres?: boolean;
+}
+
+const UNIFORME_MATIERES = { value: TEXTURE_MATIERES };
+
+/** Ajoute du code à un matériau standard de Three.js (qui garde ainsi lumières, ombres et brouillard). */
+export function greffer<T extends THREE.Material>(materiau: T, greffe: Greffe): T {
+  materiau.onBeforeCompile = (shader) => {
+    shader.uniforms.uTemps = horloge;
+    shader.uniforms.uForceVent = UNIFORMES_VENT.uForceVent;
+    shader.uniforms.uVent = UNIFORMES_VENT.uVent;
+    if (greffe.matieres) shader.uniforms.uMatieres = UNIFORME_MATIERES;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nuniform float uTemps;\nuniform float uForceVent;\nuniform vec2 uVent;\n${greffe.declarationsSommet ?? ''}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${greffe.sommet ?? ''}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>\nuniform float uTemps;\nfloat gRugosite = -1.0;\n${greffe.matieres ? GLSL_MATIERES : ''}\n${greffe.declarationsFragment ?? ''}`,
+      )
+      // (Rugosité : 1 = mat comme du sable sec, 0,3 = luisant comme du sable mouillé. Le ciel s'y reflète d'autant plus.)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (gRugosite >= 0.0) roughnessFactor = gRugosite;')
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${greffe.fragment ?? ''}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${greffe.normale ?? ''}`);
+  };
+  materiau.customProgramCacheKey = () => greffe.cle;
+  // Un shader qui déplace les sommets (herbe, palmes, linge, bateau qui tangue) : l'occlusion ambiante ne saurait
+  // pas où est vraiment la surface, elle l'ignore.
+  // (Seulement s'il modifie `transformed` : le sol ne fait que le lire, et doit rester pris en compte,
+  // sinon l'ombrage de ce qui est enterré dessous se dessinerait par-dessus le sable.)
+  if (/transformed(\.[xyz]+)?\s*[-+*/]?=(?!=)/.test(greffe.sommet ?? '')) materiau.userData.sansOcclusion = true;
+  return materiau;
+}
+
+/** Le sol de l'île : grain du sable, sable mouillé au bord de l'eau, reflets de lumière sous l'eau. */
+export function grefferTerrain<T extends THREE.Material>(materiau: T): T {
+  return greffer(materiau, {
+    cle: 'terrain',
+    matieres: true,
+    declarationsSommet: 'varying vec3 vPosMonde;',
+    sommet: 'vPosMonde = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+    declarationsFragment: /* glsl */ `varying vec3 vPosMonde;\n${BRUIT}\n${DECLARATIONS_RELIEF}
+      // Lit une matière sans que l'on voie l'image se répéter en damier : un bruit lent choisit,
+      // zone par zone, un décalage différent dans l'image, et on passe d'un décalage à l'autre en fondu.
+      // (Les dérivées sont calculées sur les coordonnées continues : pas de ligne aux changements de zone.)
+      vec3 matiereSansRepetition(vec2 uv, float couche) {
+        float k = bruit(uv * 0.33) * 0.6 + bruit(uv * 0.11 + 17.0) * 0.4;
+        float l = k * 8.0;
+        float ia = floor(l);
+        float f = fract(l);
+        vec2 decalA = sin(vec2(3.0, 7.0) * ia);
+        vec2 decalB = sin(vec2(3.0, 7.0) * (ia + 1.0));
+        vec2 dx = dFdx(uv);
+        vec2 dy = dFdy(uv);
+        vec3 a = textureGrad(uMatieres, vec3(uv + decalA, couche), dx, dy).rgb;
+        vec3 b = textureGrad(uMatieres, vec3(uv + decalB, couche), dx, dy).rgb;
+        vec3 ecart = a - b;
+        return mix(a, b, smoothstep(0.2, 0.8, f - 0.1 * (ecart.x + ecart.y + ecart.z))) * ${ECHELLE_RAPPORT.toFixed(1)};
+      }
+    `,
+    normale: NORMALE_RELIEF,
+    fragment: /* glsl */ `
+      {
+        vec2 p = vPosMonde.xz;
+        // Le terrain (l'île, les îlots) est posé sur un grand fond de mer uni. En profondeur, on revient
+        // en douceur à la couleur unie, pour que le bord des parcelles ne se voie pas au fond de l'eau.
+        vec3 couleurUnie = diffuseColor.rgb;
+        float auLarge = 1.0 - smoothstep(-3.7, -2.2, vPosMonde.y);
+        float grain = bruit(p * 1.3) * 0.10 + bruit(p * 0.25) * 0.10 - 0.1;
+        diffuseColor.rgb *= 1.0 + grain;
+        // Vrai sable, lu sans répétition visible. De loin (et au fond de l'eau, vu en rasant),
+        // le grain s'atténue pour ne pas former de motif.
+        float presDuSable = mix(0.35, 1.0, clamp(gl_FragCoord.w * 30.0, 0.0, 1.0));
+        vec3 sable = matiereSansRepetition(p * 0.4, ${COUCHE.sable}.0);
+        diffuseColor.rgb *= mix(vec3(1.0), sable, 0.7 * presDuSable);
+        // Relief : rides du sable, petites bosses et empreintes, visibles de près.
+        float presDuSol = clamp(gl_FragCoord.w * 14.0, 0.0, 1.0);
+        gRelief = 0.5 + 0.5 * sin(p.x * 2.2 + bruit(p * 0.5) * 6.0) + bruit(p * 5.0) * 0.8 + bruit(p * 22.0) * 0.35;
+        gForceRelief = 0.03 * presDuSol * (1.0 - auLarge);
+        // Rides de sable dessinées par le vent.
+        diffuseColor.rgb *= 1.0 + 0.035 * sin(p.x * 2.2 + bruit(p * 0.5) * 6.0) * (1.0 - smoothstep(1.2, 1.9, vPosMonde.y));
+        // Sable mouillé : plus sombre juste au-dessus de l'eau, la limite avance et recule.
+        float limite = 0.22 + 0.12 * sin(uTemps * 0.8 + bruit(p * 0.22) * 6.0);
+        diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(limite * 0.4, limite, vPosMonde.y));
+        // Mouillé, il luit : le ciel et le soleil s'y reflètent. Sec (ou sous l'eau), il est mat.
+        float mouille = (1.0 - smoothstep(limite * 0.6, limite * 2.2, vPosMonde.y)) * smoothstep(-0.3, 0.0, vPosMonde.y);
+        gRugosite = mix(0.97, 0.32, mouille);
+        // Reflets dansants du soleil sur le fond (caustiques).
+        if (vPosMonde.y < 0.0) {
+          // Un bruit lent décale le motif d'un endroit à l'autre : sans lui, les mêmes mailles se répètent
+          // partout et dessinent un « puzzle » visible de loin. Deux réseaux de tailles différentes se croisent.
+          vec2 derive = (vec2(bruit(p * 0.17), bruit(p * 0.17 + 31.0)) - 0.5) * 9.0;
+          vec2 q = p * 0.8 + derive;
+          vec2 q2 = p * 0.47 - derive.yx * 0.7 + 11.0;
+          for (int i = 0; i < 3; i++) {
+            q += vec2(sin(q.y * 1.7 + uTemps * 0.9), cos(q.x * 1.9 - uTemps * 0.7)) * 0.55;
+            q2 += vec2(sin(q2.y * 1.5 - uTemps * 0.6), cos(q2.x * 1.3 + uTemps * 0.8)) * 0.6;
+          }
+          float caustique = pow(0.5 + 0.5 * sin(q.x + q.y), 5.0) * 0.7 + pow(0.5 + 0.5 * sin(q2.x + q2.y), 5.0) * 0.5;
+          // De loin, on ne distingue plus ces reflets : ils s'estompent (pleins à 30 m, disparus vers 110 m).
+          float presCaustique = smoothstep(0.009, 0.033, gl_FragCoord.w);
+          diffuseColor.rgb += caustique * 0.35 * presCaustique * (1.0 - smoothstep(-0.4, 0.0, vPosMonde.y)) * smoothstep(-4.0, -1.0, vPosMonde.y);
+        }
+        diffuseColor.rgb = mix(diffuseColor.rgb, couleurUnie, auLarge);
+      }
+    `,
+  });
+}
+
+/** Vent dans l'herbe : chaque brin (instance) se balance, la pointe plus que le pied. */
+export function grefferHerbe<T extends THREE.Material>(materiau: T): T {
+  return greffer(materiau, {
+    cle: 'herbe',
+    sommet: /* glsl */ `
+      #ifdef USE_INSTANCING
+        vec4 pied = instanceMatrix[3];
+        float souplesse = position.y * position.y * 2.6;
+        float rafale = sin(uTemps * 0.6 + pied.x * 0.05 + pied.z * 0.07) * 0.5 + 0.8;
+        transformed.x += sin(uTemps * 2.1 + pied.x * 0.4 + pied.z * 0.25) * 0.2 * souplesse * rafale;
+        transformed.z += cos(uTemps * 1.6 + pied.z * 0.35) * 0.12 * souplesse * rafale;
+      #endif
+    `,
+  });
+}
+
+/** Vent dans les palmes : elles ondulent, de plus en plus vers leur pointe. */
+export function grefferPalmes<T extends THREE.Material>(materiau: T): T {
+  return greffer(materiau, {
+    cle: 'palmes',
+    sommet: /* glsl */ `
+      {
+        // Une palme est une longue lame souple tenue par un bout : le vent ne la fait pas onduler, il la couche.
+        // Toute la couronne penche sous le vent, d'autant plus vers la pointe des palmes, et se redresse entre
+        // deux rafales ; seules les pointes frémissent vite. (Par calme plat, il ne reste qu'un lent balancement.)
+        float bras = length(position.xz);
+        vec2 rayon = position.xz / max(bras, 0.001);
+        float arbre = modelMatrix[3].x * 0.7 + modelMatrix[3].z * 0.9;
+        float brin = atan(position.z, position.x);
+        // Le vent, ramené dans le repère du palmier (chacun est tourné à sa façon).
+        vec2 vent = normalize((vec4(uVent.x, 0.0, uVent.y, 0.0) * modelMatrix).xz + 0.0001);
+        // La souplesse : presque rien près du tronc, tout à la pointe.
+        float souple = bras * bras * 0.1;
+        // Les rafales : lentes, chaque arbre à son rythme, chaque palme un rien décalée (jamais de vague le long de la palme).
+        float rafale = 0.72 + 0.28 * sin(uTemps * 0.9 + arbre + brin * 0.4) * sin(uTemps * 0.53 + arbre * 1.7);
+        float pousse = uForceVent * rafale;
+        // Couchée sous le vent : les palmes face au vent se rabattent, celles sous le vent s'allongent et s'abaissent.
+        float sousLeVent = dot(rayon, vent);
+        transformed.xz += vent * pousse * souple * 1.0;
+        transformed.y += (0.3 * -sousLeVent - 0.3) * pousse * souple;
+        // Le lent balancement de toujours, d'un seul bloc de la base à la pointe.
+        transformed.y += sin(uTemps * 1.2 + arbre + brin * 2.0) * 0.04 * bras * (0.6 + 0.5 * uForceVent);
+        transformed.xz += rayon * sin(uTemps * 0.9 + arbre + brin) * 0.015 * bras;
+        // Le frémissement des pointes dans les rafales : rapide, mais tout petit.
+        float pointe = smoothstep(1.4, 3.2, bras);
+        transformed.y += sin(uTemps * 8.0 + brin * 5.0 + arbre) * 0.03 * pointe * pousse;
+        transformed.xz += vec2(-vent.y, vent.x) * sin(uTemps * 6.3 + brin * 3.0 + arbre * 2.0) * 0.035 * pointe * pousse;
+      }
+    `,
+  });
+}
+
+/**
+ * Le linge sur un portant : suspendu par le haut (y = +0,4), il se gonfle et ondule dans le vent,
+ * de plus en plus vers le bas, par rafales. Chaque pièce a son propre rythme.
+ */
+export function grefferLinge<T extends THREE.Material>(materiau: T): T {
+  return greffer(materiau, {
+    cle: 'linge',
+    sommet: /* glsl */ `
+      {
+        float pend = clamp(0.4 - position.y, 0.0, 1.0);
+        float phase = modelMatrix[3].x * 1.3 + modelMatrix[3].z * 0.7 + modelMatrix[3].y * 5.0;
+        float rafale = 0.55 + 0.45 * sin(uTemps * 0.45 + phase * 0.3);
+        float vague = sin(uTemps * 2.4 + phase + position.y * 6.0) * 0.07 + sin(uTemps * 1.5 + position.x * 7.0 + phase) * 0.04;
+        transformed.z += (vague + 0.13 * pend) * pend * rafale;
+        // Le tissu qui part en arrière remonte un peu.
+        transformed.y += 0.05 * pend * pend * rafale;
+      }
+    `,
+  });
+}
+
+/** Les bouées (instances) dansent sur les vagues. */
+export function grefferFlottement<T extends THREE.Material>(materiau: T): T {
+  return greffer(materiau, {
+    cle: 'flottement',
+    sommet: /* glsl */ `
+      #ifdef USE_INSTANCING
+        float phaseBouee = instanceMatrix[3].x * 0.7 + instanceMatrix[3].z * 0.5;
+        transformed.y += sin(uTemps * 1.6 + phaseBouee) * 0.13;
+        transformed.x += position.y * sin(uTemps * 1.1 + phaseBouee) * 0.12;
+      #endif
+    `,
+  });
+}
+
+/** Matières reconnues par le shader des personnages. */
+export const MATIERE = {
+  peau: 0,
+  carreaux: 1,
+  rayures: 2,
+  jean: 3,
+  paille: 4,
+  cuir: 5,
+  cheveux: 6,
+  toile: 7,
+  pois: 8,
+  uni: 9,
+} as const;
+
+/**
+ * Textures des personnages, dessinées par shader selon la matière de chaque pièce :
+ * chemise à carreaux ou marinière, jean, toile, paille tressée, cuir, cheveux, peau.
+ * Les motifs s'estompent avec la distance pour ne pas scintiller.
+ */
+export function materiauPersonnage(): THREE.MeshStandardMaterial {
+  return greffer(new THREE.MeshStandardMaterial({ vertexColors: true }), {
+    cle: 'personnage',
+    matieres: true,
+    declarationsSommet: 'attribute float matiere;\nvarying float vMatiere;\nvarying vec3 vLocal;',
+    sommet: 'vMatiere = matiere;\nvLocal = position;',
+    declarationsFragment: `varying float vMatiere;\nvarying vec3 vLocal;\n${BRUIT}\n${DECLARATIONS_RELIEF}`,
+    fragment: /* glsl */ `
+      {
+        float m = vMatiere;
+        vec3 q = vLocal;
+        vec3 teinte = diffuseColor.rgb;
+        float tour = atan(q.x, q.z) / 6.2832;
+        // De près on voit le motif et le grain du tissu ; de loin seulement la couleur.
+        float motif = clamp(gl_FragCoord.w * 16.0, 0.0, 1.0);
+        float grain = clamp(gl_FragCoord.w * 5.0 - 0.15, 0.0, 1.0);
+        vec3 c = teinte;
+        // Vraies photos de tissu, de peau, de cuir… enroulées autour du personnage
+        // (un nombre entier de répétitions sur le tour, pour qu'il n'y ait pas de couture dans le dos).
+        vec3 coton = mix(vec3(1.0), matiere(vec2(tour * 12.0, q.y * 8.0), ${COUCHE.coton}.0), 0.75);
+
+        if (m < 0.5) {
+          // Peau : pores et petits plis, très discrets.
+          c *= mix(vec3(1.0), matiere(vec2(tour * 8.0, q.y * 6.0), ${COUCHE.peau}.0), 0.35);
+        } else if (m < 1.5) {
+          // Chemise à carreaux : bandes sombres croisées et fins liserés clairs, sur une vraie toile de coton.
+          float u = tour * 14.0;
+          float v = q.y * 9.0;
+          float bandes = step(0.5, fract(u)) + step(0.5, fract(v));
+          float lisere = (1.0 - smoothstep(0.0, 0.07, abs(fract(u + 0.25) - 0.5)))
+                       + (1.0 - smoothstep(0.0, 0.07, abs(fract(v + 0.25) - 0.5)));
+          vec3 carreaux = teinte * (1.0 - 0.2 * bandes) + vec3(1.0, 0.95, 0.8) * 0.22 * min(lisere, 1.0);
+          c = mix(teinte * 0.86, carreaux, motif) * coton;
+        } else if (m < 2.5) {
+          // Marinière : rayures blanches horizontales.
+          float raie = step(0.5, fract(q.y * 7.5));
+          c = mix(mix(teinte, vec3(0.95), 0.4), mix(teinte, vec3(0.96, 0.96, 0.93), raie), motif) * coton;
+        } else if (m < 3.5) {
+          // Jean : vrai sergé, délavé par endroits, et la couture claire sur les côtés.
+          c *= mix(vec3(1.0), matiere(vec2(tour * 10.0, q.y * 6.0), ${COUCHE.jean}.0), 0.85);
+          c *= 0.92 + 0.16 * bruit(vec2(tour * 9.0, q.y * 7.0)) * motif;
+          c = mix(c, c + vec3(0.1, 0.12, 0.16), (1.0 - smoothstep(0.0, 0.06, abs(fract(tour * 2.0 + 0.5) - 0.5))) * 0.5 * motif);
+        } else if (m < 4.5) {
+          // Paille tressée du chapeau.
+          c *= mix(vec3(1.0), matiere(vec2(tour * 16.0, (length(q.xz) + q.y) * 7.0), ${COUCHE.paille}.0), 0.9);
+        } else if (m < 5.5) {
+          // Cuir : grain naturel et plis.
+          c *= mix(vec3(1.0), matiere(vec2(tour * 6.0, q.y * 4.0), ${COUCHE.cuir}.0), 0.8);
+        } else if (m < 6.5) {
+          // Cheveux : de vraies mèches qui tombent.
+          c *= mix(vec3(1.0), matiere(vec2(tour * 6.0, q.y * 2.0), ${COUCHE.cheveux}.0), 0.9);
+        } else if (m < 7.5) {
+          // Grosse toile du gilet.
+          c *= mix(vec3(1.0), matiere(vec2(tour * 10.0, q.y * 7.0), ${COUCHE.toile}.0), 0.85);
+        } else if (m < 8.5) {
+          // Jupe à pois.
+          vec2 grille = vec2(tour * 18.0, q.y * 11.0);
+          grille.x += step(1.0, mod(floor(grille.y), 2.0)) * 0.5;
+          float pois = 1.0 - smoothstep(0.2, 0.26, length(fract(grille) - 0.5));
+          c = mix(teinte, mix(teinte, vec3(1.0), pois), motif) * coton;
+        } else {
+          // Tissu uni : toile de coton.
+          c *= coton;
+        }
+        diffuseColor.rgb = c;
+        // La peau, le cuir et les cheveux accrochent un peu la lumière ; les tissus et la paille sont mats.
+        gRugosite = m < 0.5 ? 0.58 : (m > 4.5 && m < 5.5) ? 0.5 : (m > 5.5 && m < 6.5) ? 0.52 : 0.94;
+        // Le motif lui-même donne le relief : fils du tissage, brins de paille, mèches…
+        gRelief = dot(c, vec3(0.333));
+        gForceRelief = (m < 0.5 ? 0.004 : 0.016) * grain;
+      }
+    `,
+    normale: NORMALE_RELIEF,
+  });
+}
+
+/**
+ * Donne de la matière aux objets peints d'une seule couleur par pièce (boutique, ponton, bateaux,
+ * rochers, troncs, objets de plage). Le shader devine la matière d'après la couleur :
+ * les bruns deviennent du bois veiné, les gris de la pierre granuleuse, le reste une peinture
+ * légèrement patinée. Chaque matière a ses nuances de couleur et son relief.
+ */
+export function grefferMatiere<T extends THREE.Material>(materiau: T, cle = 'matiere'): T {
+  return greffer(materiau, {
+    cle,
+    matieres: true,
+    declarationsSommet: 'varying vec3 vPosObjet;',
+    sommet: 'vPosObjet = position;',
+    declarationsFragment: `varying vec3 vPosObjet;\n${BRUIT}\n${DECLARATIONS_RELIEF}`,
+    normale: NORMALE_RELIEF,
+    fragment: /* glsl */ `
+      {
+        vec3 q = vPosObjet;
+        vec3 teinte = diffuseColor.rgb;
+        // Les détails ne se voient que de près : au loin ils scintilleraient.
+        float pres = clamp(gl_FragCoord.w * 26.0, 0.0, 1.0);
+
+        // Quelle matière ? On la devine d'après la couleur.
+        float clair = max(teinte.r, max(teinte.g, teinte.b));
+        float vif = clair - min(teinte.r, min(teinte.g, teinte.b));
+        float bois = step(teinte.b, teinte.g) * step(teinte.g, teinte.r)
+                   * smoothstep(0.06, 0.16, vif) * (1.0 - smoothstep(0.7, 0.9, teinte.g));
+        float pierre = (1.0 - smoothstep(0.02, 0.07, vif)) * (1.0 - smoothstep(0.55, 0.8, clair));
+
+        // On déplie la surface à plat selon la face qu'on regarde (dessus, avant ou côté).
+        vec3 face = abs(normalize(cross(dFdx(q), dFdy(q))));
+        vec2 plan = face.y > 0.6 ? q.xz : (face.x > face.z ? q.zy : q.xy);
+        // Vraies photos de matière (planches horizontales sur les murs, en travers sur les planchers ;
+        // une image couvre environ 1,8 m de planches, 2 m de roche, 2 m de peinture).
+        vec3 tBois = matiere(plan * 0.54, ${COUCHE.bois}.0);
+        vec3 tPierre = matiere(plan * 0.45 + vec2(q.y * 0.13, 0.0), ${COUCHE.pierre}.0);
+        vec3 tPeinture = matiere(plan * 0.5, ${COUCHE.peinture}.0);
+
+        float autre = max(0.0, 1.0 - bois - pierre);
+        vec3 detail = bois * mix(vec3(1.0), tBois, 0.9)
+                    + pierre * mix(vec3(1.0), tPierre, 0.85)
+                    + autre * mix(vec3(1.0), tPeinture, 0.55);
+        diffuseColor.rgb = teinte * detail;
+
+        gRelief = dot(detail, vec3(0.333)) * 0.5;
+        gForceRelief = (bois * 0.022 + pierre * 0.05 + autre * 0.008) * pres;
+        // Le bois brut et la pierre sont mats ; la peinture est un peu satinée (plus encore là où elle est lisse).
+        gRugosite = bois * 0.82 + pierre * 0.93 + autre * mix(0.78, 0.56, smoothstep(0.75, 1.0, dot(tPeinture, vec3(0.333))));
+      }
+    `,
+  });
+}

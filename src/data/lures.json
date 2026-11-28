@@ -1,0 +1,154 @@
+{
+  "perte": {
+    "chanceDeBase": 0.25,
+    "chanceSiTropFort": 0.6
+  },
+  "leurres": [
+    {
+      "id": "hamecon",
+      "nom": "Hameçon seul",
+      "description": "L'hameçon de base. Toujours disponible, on ne peut pas le perdre. Les poissons mettent plus de temps à mordre.",
+      "prix": 0,
+      "infini": true,
+      "attente": 1.25,
+      "raretes": {},
+      "poissons": {}
+    },
+    {
+      "id": "ver",
+      "nom": "Ver de terre",
+      "description": "Appât simple pour les petits poissons du bord. Mangé à chaque touche.",
+      "prix": 4,
+      "appat": true,
+      "attente": 0.8,
+      "raretes": {
+        "legendaire": 0.5,
+        "mythique": 0.3,
+        "secret": 0.2
+      },
+      "poissons": {
+        "gobie": 3,
+        "mulet": 2.5,
+        "dorade": 1.5,
+        "chinchard": 1.5
+      }
+    },
+    {
+      "id": "crevette",
+      "nom": "Crevette",
+      "description": "Les poissons de fond en raffolent : dorade, bar, sole, turbot. Mangée à chaque touche.",
+      "prix": 12,
+      "appat": true,
+      "attente": 0.85,
+      "raretes": {
+        "rare": 1.6,
+        "secret": 0.3
+      },
+      "poissons": {
+        "dorade": 3,
+        "bar": 2,
+        "sole": 3,
+        "turbot": 2.5,
+        "sardine": 0.5
+      }
+    },
+    {
+      "id": "cuillere",
+      "nom": "Cuillère brillante",
+      "description": "Elle tourne et brille quand on la ramène vite : parfaite pour les chasseurs rapides. Sans bouchon. Les poissons plats l'ignorent.",
+      "prix": 40,
+      "attente": 0.9,
+      "raretes": {},
+      "poissons": {
+        "maquereau": 3.5,
+        "chinchard": 2.5,
+        "sardine": 2,
+        "bar": 2.5,
+        "sole": 0.2,
+        "turbot": 0.2,
+        "gobie": 0.4
+      },
+      "sansBouchon": true,
+      "ramener": "rapide"
+    },
+    {
+      "id": "poisson-nageur",
+      "nom": "Poisson nageur",
+      "description": "Un faux petit poisson qui nage quand on le ramène doucement. Il attire les gros carnassiers : bar, thons, espadon. Sans bouchon. Les petits en ont peur.",
+      "prix": 150,
+      "attente": 1,
+      "raretes": {
+        "commun": 0.5,
+        "legendaire": 1.6
+      },
+      "poissons": {
+        "bar": 2.5,
+        "thon-germon": 3,
+        "thon-rouge": 1.5,
+        "espadon": 1.5,
+        "gobie": 0.2,
+        "sardine": 0.3
+      },
+      "sansBouchon": true,
+      "ramener": "lent"
+    },
+    {
+      "id": "calmar",
+      "nom": "Leurre calmar",
+      "description": "Imite un calmar qui fuit : il faut le ramener vite. Irrésistible pour l'espadon, le thon rouge et le marlin. Sans bouchon.",
+      "prix": 600,
+      "attente": 1,
+      "raretes": {
+        "commun": 0.3,
+        "rare": 0.6,
+        "legendaire": 1.5,
+        "mythique": 1.3
+      },
+      "poissons": {
+        "espadon": 3,
+        "thon-rouge": 2.5,
+        "marlin": 3,
+        "regalec": 1.5
+      },
+      "sansBouchon": true,
+      "ramener": "rapide"
+    },
+    {
+      "id": "lumineux",
+      "nom": "Leurre lumineux",
+      "description": "Il brille dans le noir des grands fonds : pour le régalec, le cœlacanthe et le poisson-lune.",
+      "prix": 2500,
+      "attente": 1.1,
+      "raretes": {
+        "commun": 0.2,
+        "rare": 0.5,
+        "mythique": 2
+      },
+      "poissons": {
+        "regalec": 3,
+        "coelacanthe": 3.5,
+        "poisson-lune": 2.5
+      }
+    },
+    {
+      "id": "appat-sanglant",
+      "nom": "Appât sanglant",
+      "description": "Un gros morceau de poisson qui attire les requins de très loin… et le mégalodon. Mangé à chaque touche.",
+      "prix": 8000,
+      "appat": true,
+      "attente": 1.2,
+      "raretes": {
+        "commun": 0.1,
+        "rare": 0.3,
+        "legendaire": 0.6,
+        "secret": 3
+      },
+      "poissons": {
+        "requin-peau-bleue": 2,
+        "requin-marteau": 2,
+        "grand-requin-blanc": 2.5,
+        "megalodon": 5
+      }
+    }
+  ]
+}

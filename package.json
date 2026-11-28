@@ -1,0 +1,24 @@
+{
+  "name": "fisher-monster",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fisher Monster – jeu de pêche en 3D",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "node scripts/lancer.mjs",
+    "dev:web": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "start": "npm run build && node scripts/lancer.mjs --prod"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "electron": "^33.2.0",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11"
+  }
+}

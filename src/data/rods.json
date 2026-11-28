@@ -1,0 +1,35 @@
+{
+  "ameliorations": {
+    "niveaux": 3,
+    "partDuPrix": 0.2,
+    "prixMinimum": 10,
+    "forceParNiveau": 3,
+    "rythmeParNiveau": 0.06
+  },
+  "cannes": [
+    { "numero": 1, "nom": "Bâton tordu", "force": 10, "bonusZone": 1, "distance": 14, "prix": 0, "couleur": "#8b6b3d", "precision": 0.6 },
+    { "numero": 2, "nom": "Canne en bambou", "force": 20, "bonusZone": 1.07, "distance": 17, "prix": 45, "couleur": "#c2a14d", "precision": 0.75 },
+    { "numero": 3, "nom": "Canne du débutant", "force": 30, "bonusZone": 1.14, "distance": 20, "prix": 88, "couleur": "#7fb069", "precision": 0.85 },
+    { "numero": 4, "nom": "Canne en bois verni", "force": 40, "bonusZone": 1.21, "distance": 23, "prix": 175, "couleur": "#a0522d", "precision": 0.8 },
+    { "numero": 5, "nom": "Canne du pêcheur", "force": 50, "bonusZone": 1.28, "distance": 26, "prix": 350, "couleur": "#4f86c6", "precision": 0.85 },
+    { "numero": 6, "nom": "Canne en fibre", "force": 60, "bonusZone": 1.35, "distance": 29, "prix": 800, "couleur": "#3ba99c", "precision": 0.92 },
+    { "numero": 7, "nom": "Canne renforcée", "force": 70, "bonusZone": 1.42, "distance": 32, "prix": 1600, "couleur": "#6c757d", "precision": 0.72 },
+    { "numero": 8, "nom": "Canne en carbone", "force": 80, "bonusZone": 1.49, "distance": 35, "prix": 3200, "couleur": "#2b2d42", "precision": 0.95 },
+    { "numero": 9, "nom": "Canne du capitaine", "force": 90, "bonusZone": 1.56, "distance": 38, "prix": 6400, "couleur": "#1d3557", "precision": 0.85 },
+    { "numero": 10, "nom": "Canne des abysses", "force": 100, "bonusZone": 1.63, "distance": 41, "prix": 12800, "couleur": "#5a189a", "precision": 0.8 },
+    { "numero": 11, "nom": "Canne en titane", "force": 110, "bonusZone": 1.7, "distance": 44, "prix": 25600, "couleur": "#adb5bd", "precision": 0.9 },
+    { "numero": 12, "nom": "Canne du chasseur de requins", "force": 120, "bonusZone": 1.77, "distance": 47, "prix": 51200, "couleur": "#d00000", "precision": 0.7 },
+    { "numero": 13, "nom": "Canne légendaire", "force": 130, "bonusZone": 1.84, "distance": 50, "prix": 102400, "couleur": "#a855f7", "precision": 0.92 },
+    { "numero": 14, "nom": "Canne mythique", "force": 140, "bonusZone": 1.91, "distance": 53, "prix": 204800, "couleur": "#f97316", "precision": 0.9 },
+    { "numero": 15, "nom": "Canne du Mégalodon", "force": 150, "bonusZone": 2, "distance": 56, "prix": 409600, "couleur": "#ffd60a", "precision": 0.85 }
+  ],
+  "moulinets": [
+    { "id": "origine", "nom": "Moulinet d’origine", "prix": 0, "frein": 1, "vitesse": 1, "fil": 16, "lancer": 1, "precision": 0, "taille": 1, "description": "Livré avec la canne. Rien de spécial, mais il tourne." },
+    { "id": "leger", "nom": "Moulinet léger", "prix": 105, "frein": 0.85, "vitesse": 1.2, "fil": 14, "lancer": 1, "precision": 0.08, "taille": 0.85, "description": "Petit, rapide et précis. Mais son frein retient mal un poisson qui fuit." },
+    { "id": "frein", "nom": "Moulinet à gros frein", "prix": 300, "frein": 1.35, "vitesse": 0.9, "fil": 18, "lancer": 0.95, "precision": 0, "taille": 1.1, "description": "Un frein puissant : le poisson reprend bien moins de fil. Un peu lent à ramener." },
+    { "id": "lanceur", "nom": "Moulinet longue distance", "prix": 650, "frein": 1, "vitesse": 1.05, "fil": 24, "lancer": 1.25, "precision": -0.2, "taille": 1.15, "description": "Grande bobine : on lance bien plus loin… mais beaucoup moins juste." },
+    { "id": "competition", "nom": "Moulinet de compétition", "prix": 2500, "frein": 1.2, "vitesse": 1.35, "fil": 20, "lancer": 1.1, "precision": 0.1, "taille": 1, "description": "Bon partout, sans être le meilleur nulle part." },
+    { "id": "treuil", "nom": "Treuil de haute mer", "prix": 9000, "frein": 1.7, "vitesse": 0.85, "fil": 32, "lancer": 0.9, "precision": -0.05, "taille": 1.35, "description": "Un monstre : frein énorme et fil à n’en plus finir. Lourd, lent, et on lance moins loin." },
+    { "id": "turbine", "nom": "Moulinet turbine", "prix": 30000, "frein": 1.3, "vitesse": 1.6, "fil": 26, "lancer": 1.15, "precision": 0, "taille": 1.2, "description": "Il avale le fil à toute vitesse. Le rêve du pêcheur pressé." }
+  ]
+}

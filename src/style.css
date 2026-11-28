@@ -1,0 +1,3148 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #0b3a5c;
+  color: #fff;
+  font-family: 'Trebuchet MS', 'Segoe UI', sans-serif;
+  user-select: none;
+}
+
+#jeu {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.cache {
+  display: none !important;
+}
+
+/* ---------- Affichage en jeu ---------- */
+
+#hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+#argent {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(10, 40, 70, 0.75);
+  border: 2px solid #ffd166;
+  border-radius: 999px;
+  padding: 6px 22px;
+  font-size: 24px;
+  font-weight: bold;
+  color: #ffd166;
+}
+
+#infos {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  background: rgba(10, 40, 70, 0.6);
+  border-radius: 12px;
+  padding: 8px 14px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+#viseur {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 50%;
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.6);
+}
+
+#indice {
+  position: absolute;
+  bottom: 40px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(10, 40, 70, 0.75);
+  border-radius: 12px;
+  padding: 8px 18px;
+  font-size: 18px;
+  white-space: nowrap;
+}
+
+#alerte {
+  position: absolute;
+  top: 26%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 42px;
+  font-weight: bold;
+  color: #ffd166;
+  white-space: nowrap;
+  animation: pulsation 0.4s ease-in-out infinite alternate;
+}
+
+@keyframes pulsation {
+  from {
+    transform: translateX(-50%) scale(1);
+  }
+  to {
+    transform: translateX(-50%) scale(1.12);
+  }
+}
+
+#toasts {
+  position: absolute;
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.toast {
+  background: rgba(10, 40, 70, 0.85);
+  border-radius: 10px;
+  padding: 8px 16px;
+  font-size: 17px;
+  animation: apparition 0.2s ease-out;
+}
+
+.toast.erreur {
+  background: rgba(150, 30, 30, 0.9);
+}
+
+.toast.succes {
+  background: rgba(30, 120, 60, 0.9);
+}
+
+@keyframes apparition {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+#jauge-force,
+#combat {
+  position: absolute;
+  bottom: 100px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(520px, 80vw);
+  background: rgba(10, 40, 70, 0.75);
+  border-radius: 14px;
+  padding: 12px 16px;
+  text-align: center;
+}
+
+.etiquette {
+  font-size: 16px;
+  margin-bottom: 8px;
+}
+
+.etiquette.petite {
+  font-size: 13px;
+  margin: 4px 0 0;
+  opacity: 0.85;
+}
+
+.barre {
+  position: relative;
+  height: 22px;
+  background: rgba(0, 0, 0, 0.45);
+  border-radius: 11px;
+  overflow: hidden;
+}
+
+#force-valeur {
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, #4ade80, #facc15, #ef4444);
+}
+
+.barre.tension {
+  height: 30px;
+}
+
+#zone-verte {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(74, 222, 128, 0.85);
+}
+
+#zone-rouge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 12%;
+  background: rgba(239, 68, 68, 0.85);
+}
+
+#curseur-tension {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 6px;
+  margin-left: -3px;
+  background: #fff;
+  border-radius: 3px;
+  box-shadow: 0 0 6px #000;
+}
+
+#conseil {
+  height: 24px;
+  margin: 6px 0;
+  font-size: 18px;
+  font-weight: bold;
+}
+
+.barre.distance {
+  height: 12px;
+}
+
+#distance-valeur {
+  height: 100%;
+  width: 0;
+  background: #38bdf8;
+}
+
+/* ---------- Panneaux (prise, inventaire, boutique) ---------- */
+
+.panneau {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(12, 38, 66, 0.95);
+  border: 3px solid #ffd166;
+  border-radius: 18px;
+  padding: 22px 28px;
+  min-width: 340px;
+  max-width: 92vw;
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+}
+
+.panneau.large {
+  width: min(860px, 92vw);
+  height: min(600px, 86vh);
+}
+
+.panneau h2 {
+  margin: 0 0 12px;
+  font-size: 26px;
+  color: #ffd166;
+}
+
+.panneau .defilant {
+  overflow-y: auto;
+  flex: 1;
+  padding-right: 6px;
+}
+
+#prise {
+  left: 68%;
+  text-align: center;
+  align-items: center;
+  pointer-events: none;
+}
+
+#prise .illustration {
+  width: min(380px, 70vw);
+  aspect-ratio: 3 / 2;
+  margin: -6px 0 6px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* Halo de la couleur de rareté derrière le poisson, sur un fond d'eau profonde. */
+  background:
+    radial-gradient(ellipse 60% 55% at 50% 55%, color-mix(in srgb, var(--rarete) 55%, transparent), transparent 75%),
+    radial-gradient(circle at 50% 30%, #2a86bd, #0b3557 80%);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--rarete) 70%, transparent);
+  position: relative;
+}
+
+#prise .illustration img {
+  width: 96%;
+  height: auto;
+  filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.5));
+  animation: prise-apparition 0.55s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+@keyframes prise-apparition {
+  from {
+    transform: scale(0.6) rotate(-8deg);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+#prise .emoji {
+  font-size: 72px;
+  line-height: 1.1;
+}
+
+/* « Nouveau poisson » / « Nouveau record » : un badge épinglé dans le coin de l'image. */
+#prise .badge {
+  position: absolute;
+  top: 12px;
+  left: -8px;
+  padding: 5px 14px 5px 12px;
+  border-radius: 4px 999px 999px 4px;
+  background: linear-gradient(180deg, #ffe08a, #ffb703);
+  color: #4a2c00;
+  font-size: 14px;
+  font-weight: bold;
+  letter-spacing: 0.02em;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+  transform-origin: left center;
+  animation: badge-pose 0.5s 0.35s cubic-bezier(0.2, 1.6, 0.4, 1) backwards;
+}
+
+#prise .badge.seul {
+  position: static;
+  border-radius: 999px;
+  margin-bottom: 6px;
+}
+
+@keyframes badge-pose {
+  from {
+    transform: scale(0) rotate(-12deg);
+  }
+}
+
+#prise .nom {
+  font-size: 30px;
+  font-weight: bold;
+  margin: 6px 0 4px;
+}
+
+#prise .rarete {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 3px 14px;
+  font-weight: bold;
+  margin-bottom: 12px;
+  background: var(--rarete);
+}
+
+/* Dans l'image, la rareté est une étiquette posée dans le coin en bas à droite. */
+#prise .illustration .rarete {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  margin: 0;
+  font-size: 14px;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45), inset 0 0 0 1.5px rgba(255, 255, 255, 0.55);
+  animation: badge-pose 0.5s 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) backwards;
+}
+
+#prise .nom {
+  margin-bottom: 10px;
+}
+
+/* Le niveau du poisson (le numéro de la canne qu'il demande), sous son nom. */
+#prise .niveau {
+  font-size: 15px;
+  opacity: 0.9;
+  margin: -4px 0 10px;
+}
+
+#prise .niveau b {
+  color: #ffd166;
+  font-size: 17px;
+}
+
+/* Les trois mesures, chacune avec son petit dessin : balance, règle, caisses. */
+#prise .mesures {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  width: min(380px, 70vw);
+}
+
+#prise .mesure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 6px 7px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+#prise .mesure svg,
+#prise .caisses {
+  width: 100%;
+  aspect-ratio: 120 / 76;
+}
+
+#prise .mesure b {
+  font-size: 19px;
+  line-height: 1.2;
+  margin-top: auto;
+  padding-top: 3px;
+}
+
+#prise .mesure > span {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  opacity: 0.65;
+}
+
+#prise svg text {
+  font-size: 9px;
+  fill: #cfe3f5;
+  opacity: 0.8;
+}
+
+#prise svg .piste,
+#prise svg .jauge {
+  fill: none;
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+
+#prise svg .piste {
+  stroke: rgba(255, 255, 255, 0.14);
+}
+
+#prise svg .jauge {
+  stroke: var(--rarete);
+}
+
+#prise svg .traits line {
+  stroke: rgba(255, 255, 255, 0.75);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+#prise svg .traits.sombres line {
+  stroke: #6b4a12;
+}
+
+#prise svg .aiguille {
+  fill: #fff;
+  transform-origin: 60px 62px;
+  transform: rotate(var(--angle));
+  animation: aiguille-monte 0.9s 0.25s cubic-bezier(0.3, 1.5, 0.5, 1) backwards;
+}
+
+@keyframes aiguille-monte {
+  from {
+    transform: rotate(-90deg);
+  }
+}
+
+#prise svg .axe {
+  fill: #fff;
+  stroke: #0c2642;
+  stroke-width: 2;
+}
+
+#prise svg .regle {
+  fill: #f2c14e;
+  stroke: #b98a1e;
+  stroke-width: 1;
+}
+
+#prise svg .barre {
+  fill: var(--rarete);
+  transform-origin: 6px 25px;
+  animation: barre-pousse 0.7s 0.25s ease-out backwards;
+}
+
+@keyframes barre-pousse {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+#prise svg .repere {
+  stroke: #fff;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2.5;
+}
+
+#prise .caisses {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 5px;
+  padding-bottom: 8px;
+  box-sizing: border-box;
+}
+
+#prise .caisse {
+  width: var(--cote);
+  height: var(--cote);
+  border-radius: 4px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+#prise .caisse span {
+  font-size: calc(var(--cote) * 0.5);
+  opacity: 0.5;
+  font-weight: bold;
+}
+
+#prise .caisse.choisie {
+  border-color: #fff;
+  background: var(--rarete);
+  box-shadow: 0 0 12px var(--rarete);
+  animation: caisse-choisie 0.5s 0.45s cubic-bezier(0.2, 1.8, 0.4, 1) backwards;
+}
+
+#prise .caisse.choisie span {
+  opacity: 1;
+}
+
+@keyframes caisse-choisie {
+  from {
+    transform: scale(0.4);
+  }
+}
+
+#prise .prix {
+  margin-top: 12px;
+  padding: 6px 20px;
+  border-radius: 999px;
+  background: rgba(255, 209, 102, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(255, 209, 102, 0.45);
+  font-size: 22px;
+  color: #ffd166;
+}
+
+#prise .prix span {
+  margin-left: 10px;
+  font-size: 13px;
+  color: #b9f5c8;
+}
+
+#prise .suite {
+  margin-top: 12px;
+  font-size: 14px;
+  opacity: 0.8;
+}
+
+.entete {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.entete h2 {
+  margin: 0;
+}
+
+.onglets {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+/* Les onglets : des étiquettes plates ; celle qui est choisie redevient un vrai bouton jaune. */
+.onglets button {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #fff;
+  text-shadow: none;
+  box-shadow: none;
+}
+
+.onglets button:hover:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.onglets button.actif,
+.onglets button.actif:hover:not(:disabled) {
+  background: linear-gradient(180deg, #ffe9a3, #ffc94d);
+  border-color: #8a5a17;
+  color: #4a2c00;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6);
+}
+
+.ligne {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  margin-bottom: 6px;
+}
+
+.ligne .grandit {
+  flex: 1;
+  min-width: 0;
+}
+
+.ligne .nom {
+  font-weight: bold;
+  font-size: 17px;
+}
+
+.ligne .detail {
+  font-size: 13px;
+  opacity: 0.85;
+}
+
+.ligne .prix {
+  color: #ffd166;
+  font-weight: bold;
+  white-space: nowrap;
+}
+
+.pastille {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
+.vide {
+  opacity: 0.7;
+  text-align: center;
+  padding: 30px 0;
+}
+
+.colonnes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  flex: 1;
+  min-height: 0;
+}
+
+.colonnes > div {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.colonnes h3 {
+  margin: 0 0 8px;
+}
+
+/* ---------- Boutons ---------- */
+
+/* Des boutons « bouée de plage » : jaune soleil, cerclés de bois, avec un reflet en haut.
+   Ils se soulèvent au survol et s'enfoncent quand on appuie. */
+button {
+  position: relative;
+  font: inherit;
+  font-weight: bold;
+  font-size: 16px;
+  letter-spacing: 0.02em;
+  color: #4a2c00;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.45);
+  background:
+    linear-gradient(180deg, #ffe9a3 0%, #ffd166 45%, #f9b233 100%);
+  border: 2px solid #8a5a17;
+  border-radius: 12px;
+  padding: 7px 16px;
+  cursor: pointer;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.65),
+    0 4px 0 #a86a12,
+    0 7px 10px rgba(0, 0, 0, 0.28);
+  transition:
+    transform 0.12s cubic-bezier(0.2, 1.6, 0.4, 1),
+    box-shadow 0.12s,
+    filter 0.12s;
+}
+
+button:hover:not(:disabled) {
+  transform: translateY(-2px) rotate(-0.6deg);
+  filter: brightness(1.07) saturate(1.1);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.65),
+    0 6px 0 #a86a12,
+    0 11px 14px rgba(0, 0, 0, 0.3);
+}
+
+button:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 2px 4px rgba(90, 50, 0, 0.35),
+    0 1px 0 #a86a12;
+}
+
+button:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+button:disabled {
+  opacity: 0.5;
+  filter: grayscale(0.6);
+  cursor: not-allowed;
+}
+
+/* Bouton secondaire : un galet de verre poli, couleur de lagon. */
+button.discret {
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  background: linear-gradient(180deg, rgba(120, 210, 235, 0.35), rgba(40, 130, 180, 0.35));
+  border-color: rgba(255, 255, 255, 0.45);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.3),
+    0 3px 0 rgba(8, 40, 70, 0.6);
+}
+
+button.discret:hover:not(:disabled),
+button.discret:active:not(:disabled) {
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.3),
+    0 3px 0 rgba(8, 40, 70, 0.6);
+}
+
+/* Bouton d'alerte : rouge corail. */
+button.danger {
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(90, 0, 20, 0.6);
+  background:
+    linear-gradient(180deg, #ff8fa3 0%, #ef476f 50%, #d62f57 100%);
+  border-color: #8a1a36;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.45),
+    0 4px 0 #9c1f3f,
+    0 7px 10px rgba(0, 0, 0, 0.28);
+}
+
+/* ---------- Menus ---------- */
+
+.ecran {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: linear-gradient(rgba(8, 40, 75, 0.15), rgba(8, 40, 75, 0.55));
+}
+
+.ecran.sombre {
+  background: rgba(6, 26, 48, 0.78);
+}
+
+.titre {
+  margin: 0;
+  font-size: clamp(56px, 11vw, 120px);
+  letter-spacing: 2px;
+  color: #fff;
+  text-shadow:
+    0 5px 0 #0b3a5c,
+    0 10px 24px rgba(0, 0, 0, 0.5);
+  animation: flotte 3s ease-in-out infinite alternate;
+}
+
+.titre span {
+  color: #ffd166;
+}
+
+@keyframes flotte {
+  from {
+    transform: translateY(-6px) rotate(-1deg);
+  }
+  to {
+    transform: translateY(6px) rotate(1deg);
+  }
+}
+
+.sous-titre {
+  margin: 0 0 18px;
+  font-size: 22px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+}
+
+.ecran h2 {
+  font-size: 40px;
+  margin: 0 0 8px;
+  color: #ffd166;
+}
+
+.boutons {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(320px, 80vw);
+}
+
+/* Dans les menus : de grands boutons, avec un petit poisson qui arrive à la nage au survol. */
+.boutons button {
+  font-size: 20px;
+  padding: 12px 20px 14px;
+  border-radius: 16px;
+  border-width: 3px;
+}
+
+.boutons button::before {
+  content: '🐟';
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  opacity: 0;
+  transform: translate(-22px, -50%) scaleX(-1);
+  transition:
+    transform 0.25s cubic-bezier(0.2, 1.4, 0.4, 1),
+    opacity 0.2s;
+  text-shadow: none;
+}
+
+.boutons button:hover:not(:disabled)::before {
+  opacity: 1;
+  transform: translate(0, -50%) scaleX(-1);
+}
+
+.aide {
+  max-width: 640px;
+  text-align: center;
+  font-size: 14px;
+  opacity: 0.85;
+  line-height: 1.6;
+}
+
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: min(420px, 80vw);
+  font-size: 18px;
+  margin-bottom: 12px;
+}
+
+.options label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.options label.case {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.options input[type='checkbox'] {
+  width: 22px;
+  height: 22px;
+  accent-color: #ffd166;
+  cursor: pointer;
+}
+
+.options input[type='range'] {
+  width: 100%;
+  accent-color: #ffd166;
+}
+
+.emplacements {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(560px, 90vw);
+}
+
+.emplacements .ligne {
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.champ-nom {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+}
+
+.champ-nom input {
+  font: inherit;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 2px solid #ffd166;
+  background: rgba(255, 255, 255, 0.95);
+  color: #14213d;
+  width: 220px;
+  user-select: text;
+}
+
+/* ---------- Illustrations des articles ---------- */
+
+.vignette {
+  width: 84px;
+  height: 56px;
+  flex: none;
+  object-fit: contain;
+  border-radius: 10px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  background: radial-gradient(circle at 50% 40%, #7fd4f0, #1d6fa5);
+}
+
+.vignette.grande {
+  width: 126px;
+  height: 84px;
+}
+
+.vignette.petite {
+  width: 60px;
+  height: 40px;
+}
+
+/* ---------- Mini-carte et sonar ---------- */
+
+#carte {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 200px;
+  text-align: center;
+}
+
+#carte-toile {
+  width: 200px;
+  height: 200px;
+  display: block;
+  border-radius: 50%;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+/* La pastille du vent : hors du radar, dans le coin en haut à gauche de son carré. */
+#carte-vent {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  width: 32px;
+  height: 32px;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+}
+
+#carte-sonar {
+  margin-top: 4px;
+  font-size: 13px;
+  background: rgba(10, 40, 70, 0.6);
+  border-radius: 999px;
+  padding: 2px 10px;
+  display: inline-block;
+}
+
+/* ---------- Énergie du poisson (barre verticale à droite) ---------- */
+
+#energie {
+  position: absolute;
+  right: 28px;
+  top: 250px;
+  bottom: 110px;
+  width: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+#energie .barre-verticale {
+  position: relative;
+  flex: 1;
+  width: 26px;
+  background: rgba(0, 0, 0, 0.5);
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+#energie-valeur {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  transition: background 0.3s;
+}
+
+#energie-titre {
+  font-size: 12px;
+  text-align: center;
+  line-height: 1.2;
+  background: rgba(10, 40, 70, 0.6);
+  border-radius: 8px;
+  padding: 3px 6px;
+}
+
+#energie.alerte .barre-verticale {
+  border-color: #ef4444;
+  box-shadow: 0 0 14px #ef4444;
+}
+
+.vignette.icone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  line-height: 1.1;
+}
+
+.vignette.icone span {
+  font-size: 12px;
+  font-weight: bold;
+}
+
+/* ---------- Messages de pêche : illustrés, sans cadre, lisibles sur n'importe quel décor ---------- */
+
+.toast,
+.toast.erreur,
+.toast.succes {
+  background: none;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
+  font-weight: bold;
+  color: #ffffff;
+  /* Contour épais et sombre autour des lettres, à la place du fond. */
+  -webkit-text-stroke: 5px rgba(8, 28, 52, 0.95);
+  paint-order: stroke fill;
+  text-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
+  letter-spacing: 0.2px;
+}
+
+.toast.erreur {
+  color: #ffd2c2;
+}
+
+.toast.succes {
+  color: #c8ffd4;
+}
+
+.toast .icone {
+  font-size: 30px;
+  -webkit-text-stroke: 0;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.6));
+}
+
+.toast img {
+  height: 46px;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.65));
+}
+
+#alerte {
+  -webkit-text-stroke: 7px rgba(8, 28, 52, 0.95);
+  paint-order: stroke fill;
+}
+
+#indice {
+  background: none;
+  font-weight: bold;
+  -webkit-text-stroke: 4.5px rgba(8, 28, 52, 0.95);
+  paint-order: stroke fill;
+}
+
+#jauge-force,
+#combat {
+  background: rgba(10, 40, 70, 0.5);
+}
+
+/* ---------- Heure, sac ---------- */
+
+#info-heure {
+  position: absolute;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 17px;
+  font-weight: bold;
+  color: #fff;
+  -webkit-text-stroke: 4px rgba(8, 28, 52, 0.95);
+  paint-order: stroke fill;
+}
+
+#info-sac.plein {
+  color: #ff8a8a;
+  font-weight: bold;
+}
+
+#prise .note {
+  margin-top: 8px;
+  max-width: 320px;
+  font-size: 14px;
+  color: #ffb3b3;
+}
+
+/* ---------- Statistiques ---------- */
+
+.tuiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.tuile {
+  background: rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.tuile-valeur {
+  font-size: 22px;
+  font-weight: bold;
+  color: #ffd166;
+}
+
+.tuile-nom {
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.stat-colonnes {
+  margin-bottom: 12px;
+}
+
+.stat-ligne {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+  font-size: 14px;
+}
+
+.stat-etiquette {
+  width: 82px;
+  flex: none;
+}
+
+.stat-piste {
+  flex: 1;
+  display: block;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.stat-ligne .stat-piste {
+  margin-top: 0;
+}
+
+.stat-barre {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+}
+
+.stat-valeur {
+  width: 44px;
+  text-align: right;
+  font-weight: bold;
+  flex: none;
+}
+
+/* ---------- Statistiques illustrées ---------- */
+.st-tuiles {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.st-tuile,
+.st-vedette {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+.st-icone {
+  font-size: 30px;
+  width: 40px;
+  text-align: center;
+  flex: none;
+}
+
+.st-valeur {
+  font-size: 24px;
+  font-weight: bold;
+  line-height: 1.15;
+}
+
+.st-nom {
+  font-size: 13px;
+  opacity: 0.75;
+}
+
+.st-vedette {
+  grid-row: span 2;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  gap: 4px;
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 40%, color-mix(in srgb, var(--rarete) 45%, transparent), transparent 75%),
+    radial-gradient(circle at 50% 30%, #2a86bd, #0b3557 85%);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--rarete) 70%, transparent);
+}
+
+.st-vedette img {
+  width: 82%;
+  max-height: 110px;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.5));
+}
+
+.st-vedette .st-valeur {
+  font-size: 28px;
+  color: #ffd166;
+}
+
+.st-anneau-mini {
+  width: 40px;
+  height: 40px;
+  display: block;
+}
+
+.st-anneau-mini circle {
+  fill: none;
+  stroke-width: 6;
+}
+
+.st-anneau-mini .piste {
+  stroke: rgba(255, 255, 255, 0.15);
+}
+
+.st-anneau-mini .jauge {
+  stroke: #57cc99;
+  stroke-linecap: round;
+}
+
+/* Bilan des touches : une barre partagée. */
+.st-bilan {
+  display: flex;
+  gap: 3px;
+  height: 22px;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.st-bilan span {
+  min-width: 6px;
+}
+
+.st-legende {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 8px 0 14px;
+  font-size: 14px;
+}
+
+.st-legende.colonne {
+  flex-direction: column;
+  margin: 0;
+  gap: 6px;
+  font-size: 15px;
+}
+
+.st-legende i {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  margin-right: 6px;
+}
+
+.st-legende small {
+  opacity: 0.6;
+}
+
+.st-legende .absent {
+  opacity: 0.4;
+}
+
+/* Par rareté : l'anneau et sa légende. */
+.st-rarete {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.st-rarete svg {
+  width: 150px;
+  flex: none;
+}
+
+.st-rarete .parts circle {
+  fill: none;
+  stroke-width: 17;
+}
+
+.st-rarete text {
+  fill: #fff;
+  text-anchor: middle;
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.st-rarete text.grand {
+  font-size: 26px;
+  font-weight: bold;
+  opacity: 1;
+}
+
+/* Par taille : des colonnes posées sur des caisses de plus en plus grandes. */
+.st-tailles {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-around;
+  height: 150px;
+}
+
+.st-taille {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 64px;
+}
+
+.st-taille .colonne {
+  width: 26px;
+  border-radius: 6px 6px 2px 2px;
+  background: linear-gradient(#4cc9f0, #2a86bd);
+}
+
+.st-taille .caisse {
+  width: var(--cote);
+  height: var(--cote);
+  border-radius: 5px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.08);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: calc(var(--cote) * 0.55);
+  line-height: 1;
+}
+
+.st-taille span {
+  font-size: 13px;
+  opacity: 0.8;
+}
+
+.st-taille.tete .colonne {
+  background: linear-gradient(#ffe08a, #ffb703);
+}
+
+.st-taille.tete .caisse {
+  border-color: #ffd166;
+  box-shadow: 0 0 10px rgba(255, 209, 102, 0.6);
+}
+
+/* Par espèce : portrait du poisson et bande de répartition des poids. */
+.st-aide {
+  font-size: 12px;
+  font-weight: normal;
+  opacity: 0.6;
+  margin-left: 8px;
+}
+
+.st-especes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.st-espece {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 3px 0 0 var(--rarete);
+}
+
+.st-portrait {
+  position: relative;
+  width: 104px;
+  aspect-ratio: 3 / 2;
+  flex: none;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(ellipse 65% 60% at 50% 55%, color-mix(in srgb, var(--rarete) 50%, transparent), transparent 75%),
+    radial-gradient(circle at 50% 30%, #2a86bd, #0b3557 85%);
+}
+
+.st-portrait img {
+  width: 94%;
+  max-height: 94%;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.5));
+}
+
+.st-portrait .fois {
+  position: absolute;
+  right: -6px;
+  top: -6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #ffd166;
+  color: #4a2c00;
+  font-weight: bold;
+  font-size: 14px;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4);
+}
+
+.st-pastille {
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--rarete);
+  font-weight: bold;
+  vertical-align: 2px;
+}
+
+.st-espece svg {
+  display: block;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.st-espece .zones rect {
+  fill: var(--rarete);
+}
+
+.st-espece .points circle {
+  fill: #fff;
+  fill-opacity: 0.9;
+  stroke: rgba(0, 0, 0, 0.45);
+  stroke-width: 0.8;
+}
+
+.st-espece .points circle.record {
+  fill: #ffd166;
+  stroke: #7a4b00;
+  stroke-width: 1.2;
+}
+
+.st-espece .moyenne {
+  fill: #fff;
+}
+
+.st-echelle span {
+  white-space: nowrap;
+}
+
+.st-echelle {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+/* ---------- Grande carte (touche M) ---------- */
+#grande-carte {
+  width: min(1040px, 94vw);
+  height: min(680px, 90vh);
+}
+
+.gc-corps {
+  display: flex;
+  gap: 18px;
+  flex: 1;
+  min-height: 0;
+}
+
+.gc-corps canvas {
+  height: 100%;
+  aspect-ratio: 1;
+  max-width: 58%;
+  object-fit: contain;
+  flex: none;
+}
+
+.gc-legende h3 {
+  margin: 12px 0 6px;
+  font-size: 16px;
+  color: #ffd166;
+}
+
+.gc-legende h3:first-child {
+  margin-top: 0;
+}
+
+.gc-zone {
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.gc-titre {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gc-titre i {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.7);
+  align-self: center;
+}
+
+.gc-titre small {
+  opacity: 0.7;
+}
+
+.gc-chances {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  margin: 6px 0;
+}
+
+.gc-poissons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.gc-poissons img,
+.gc-poissons .inconnu {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  border: 2px solid;
+  box-sizing: border-box;
+  object-fit: cover;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.gc-poissons .inconnu {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: bold;
+  opacity: 0.6;
+}
+
+.gc-reperes {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 14px;
+}
+
+.gc-reperes i {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 7px;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+}
+
+.gc-reperes .pointille {
+  width: 22px;
+  height: 0;
+  border-top: 3px dotted;
+  vertical-align: 4px;
+}
+
+.gc-reperes .remous {
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.3);
+}
+
+.gc-reperes .banc {
+  border-radius: 50%;
+  background: #ffe864;
+  box-shadow: 0 0 6px #ffe864;
+}
+
+.gc-reperes .toi {
+  background: #ffd166;
+  clip-path: polygon(50% 0, 100% 100%, 50% 75%, 0 100%);
+}
+
+.gc-reperes .bateau {
+  width: 17px;
+  height: 17px;
+  margin: 0 5px 0 4px;
+  vertical-align: -4px;
+}
+
+.gc-conseil {
+  margin: 12px 0 0;
+  font-size: 13px;
+  opacity: 0.8;
+}
+
+/* ---------- Barres de défilement ----------
+   Aux couleurs des panneaux : un rail bleu nuit discret et un curseur doré arrondi,
+   qui s'éclaire au survol. (Chromium/Electron ; les autres navigateurs ont une version simplifiée.) */
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 8px;
+  margin: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #ffe08a, #ffb703);
+  border-radius: 8px;
+  /* Bordure de la couleur du panneau : le curseur paraît plus fin et flotte dans son rail. */
+  border: 3px solid rgba(12, 38, 66, 0.95);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #fff1bf, #ffd166);
+}
+::-webkit-scrollbar-thumb:active {
+  background: #ffd166;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-color: #ffb703 rgba(255, 255, 255, 0.05);
+    scrollbar-width: thin;
+  }
+}
+
+/* ---------- Inventaire : seau sur deux colonnes ---------- */
+.seau-grille {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 6px;
+  align-content: start;
+}
+.seau-grille .ligne,
+.seau-grille .vide {
+  margin: 0;
+}
+.seau-grille .vide {
+  grid-column: 1 / -1;
+}
+
+/* ---------- Collection : une fiche par espèce, ce qu'on en sait et son niveau ---------- */
+.co-resume {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+.co-resume b {
+  color: #ffd166;
+  font-size: 17px;
+}
+.co-aide {
+  flex-basis: 100%;
+  font-size: 12px;
+  opacity: 0.7;
+}
+.co-fiches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 10px;
+  /* Chaque fiche garde sa hauteur : une espèce inconnue reste une petite ligne. */
+  align-items: start;
+}
+.co-fiche {
+  display: flex;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border-left: 4px solid var(--rarete);
+  align-items: flex-start;
+}
+.co-fiche.inconnue {
+  opacity: 0.55;
+  align-items: center;
+  padding: 6px 12px;
+}
+.co-fiche.inconnue .co-portrait {
+  width: 64px;
+}
+.co-fiche.inconnue .co-portrait img {
+  /* Une silhouette noire : on devine la forme, pas le poisson. */
+  filter: brightness(0) drop-shadow(0 0 2px rgba(255, 255, 255, 0.35));
+}
+.co-portrait {
+  position: relative;
+  width: 92px;
+  aspect-ratio: 3 / 2;
+  flex: none;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(ellipse 65% 60% at 50% 55%, color-mix(in srgb, var(--rarete) 45%, transparent), transparent 75%),
+    rgba(0, 0, 0, 0.25);
+}
+.co-portrait img {
+  width: 92%;
+  max-height: 92%;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.5));
+}
+.co-niveau {
+  position: absolute;
+  left: 50%;
+  bottom: -8px;
+  transform: translateX(-50%);
+  padding: 1px 9px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffe08a, #ffb703);
+  color: #4a2c00;
+  font-weight: bold;
+  font-size: 12px;
+  white-space: nowrap;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4);
+}
+.co-titre {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.co-etoiles {
+  margin-left: auto;
+  color: #ffd166;
+  letter-spacing: 1px;
+  font-size: 14px;
+}
+.co-etoiles i {
+  font-style: normal;
+  color: rgba(255, 255, 255, 0.18);
+}
+.co-progres {
+  height: 6px;
+  margin: 6px 0 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.co-progres span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ffb703, #ffe08a);
+}
+.co-savoir {
+  display: grid;
+  grid-template-columns: 22px 64px 1fr;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 5px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.co-savoir b {
+  color: #ffd166;
+}
+.co-savoir.verrou {
+  opacity: 0.5;
+  font-style: italic;
+}
+.co-savoir.verrou b {
+  color: inherit;
+}
+.co-savoir.bonus b {
+  color: #57cc99;
+}
+.co-actif {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #57cc99;
+  color: #0b3a2a;
+  font-weight: bold;
+  font-style: normal;
+  font-size: 11px;
+}
+.co-leurre {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 8px;
+  padding: 0 8px 0 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  font-weight: bold;
+}
+.co-leurre img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+.co-leurre.vide {
+  padding: 0 8px;
+  font-weight: normal;
+  opacity: 0.7;
+}
+.co-gout {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+/* ---------- Le seau (en bas à gauche) : les poissons pêchés et le poids porté ---------- */
+#info-sac {
+  display: none;
+}
+
+#seau {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  width: 250px;
+  padding: 10px 12px 9px;
+  border-radius: 16px;
+  background: rgba(12, 38, 66, 0.72);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+}
+
+.seau-poissons {
+  display: flex;
+  flex-wrap: wrap-reverse;
+  align-items: flex-end;
+  min-height: 34px;
+  padding: 0 0 4px 14px;
+}
+
+.seau-poissons img {
+  margin: -8px 0 -6px -18px;
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.55));
+}
+
+.seau-poissons .vide {
+  margin-left: -14px;
+  font-size: 13px;
+  opacity: 0.6;
+}
+
+.seau-poissons .plus {
+  order: 99;
+  align-self: center;
+  margin-left: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  font-size: 12px;
+  font-weight: bold;
+}
+
+.seau-bas {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.seau-icone {
+  font-size: 22px;
+}
+
+.seau-jauge {
+  position: relative;
+  flex: 1;
+  height: 22px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.seau-jauge div {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #4cc9f0, #57cc99);
+  transition: width 0.4s;
+}
+
+.seau-jauge b {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+.seau-valeur {
+  font-weight: bold;
+  font-size: 14px;
+  color: #ffd166;
+  white-space: nowrap;
+}
+
+#seau.plein .seau-jauge div {
+  background: linear-gradient(90deg, #ffb703, #ef476f);
+}
+
+/* ---------- Affichage en jeu : pièces et lieu en haut à gauche, équipement en bas à droite ---------- */
+#argent {
+  top: 14px;
+  left: 14px;
+  transform: none;
+  padding: 5px 18px 5px 12px;
+  font-size: 22px;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.3);
+}
+
+#infos {
+  top: 64px;
+  padding: 5px 14px;
+  border-radius: 999px;
+}
+
+#info-heure {
+  top: 16px;
+}
+
+#equipement-hud {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 250px;
+  pointer-events: none;
+}
+
+.eq-carte {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px 6px 6px;
+  border-radius: 14px;
+  background: rgba(12, 38, 66, 0.72);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.16);
+}
+
+.eq-carte img {
+  width: 58px;
+  height: 58px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: radial-gradient(circle at 50% 35%, #2a86bd, #0b3557 85%);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 209, 102, 0.6);
+  flex: none;
+}
+
+.eq-carte div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.eq-carte small {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  opacity: 0.65;
+}
+
+.eq-carte b {
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.eq-etoiles {
+  color: #ffd166;
+  font-size: 15px;
+  letter-spacing: 1px;
+}
+
+.eq-detail {
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+.eq-nombre {
+  align-self: flex-start;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  font-weight: bold;
+  font-size: 13px;
+}
+
+.eq-nombre.peu {
+  background: #ef476f;
+}
+
+.eq-touche {
+  align-self: flex-end;
+  font-size: 12px;
+  opacity: 0.8;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+.eq-touche kbd {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.3);
+  font: inherit;
+  font-weight: bold;
+}
+
+/* ---------- Jauges du combat (après le ferrage) ---------- */
+#combat {
+  width: min(600px, 86vw);
+  padding: 12px 18px 10px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(14, 50, 86, 0.82), rgba(8, 30, 54, 0.82));
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 209, 102, 0.55),
+    0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+#combat .etiquette {
+  font-size: 15px;
+  margin-bottom: 16px;
+}
+
+#combat .etiquette b {
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.3);
+}
+
+.jauge-tension,
+.jauge-distance {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#combat .borne {
+  font-size: 20px;
+  width: 26px;
+  flex: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+}
+
+#combat .barre {
+  flex: 1;
+  overflow: visible;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.5);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.6),
+    0 0 0 2px rgba(255, 255, 255, 0.22);
+}
+
+/* La tension : à gauche trop mou (bleu), au milieu la bonne zone (verte, elle se déplace), à droite la casse (rouge). */
+#combat .barre.tension {
+  height: 34px;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.45), rgba(56, 189, 248, 0.12) 30%, rgba(0, 0, 0, 0.45) 55%);
+}
+
+#zone-verte {
+  top: 3px;
+  bottom: 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #a7f3c0, #4ade80 45%, #22a35a);
+  box-shadow:
+    0 0 14px rgba(74, 222, 128, 0.8),
+    inset 0 2px 0 rgba(255, 255, 255, 0.55);
+  transition:
+    left 0.12s linear,
+    width 0.12s linear;
+}
+
+#zone-rouge {
+  top: 3px;
+  bottom: 3px;
+  right: 3px;
+  width: 12%;
+  border-radius: 0 999px 999px 0;
+  background: repeating-linear-gradient(-45deg, #ef4444 0 7px, #b91c1c 7px 14px);
+  background-size: 200% 100%;
+  animation: danger-defile 0.9s linear infinite;
+}
+
+@keyframes danger-defile {
+  to {
+    background-position: -19.8px 0;
+  }
+}
+
+/* Le curseur : une goupille blanche avec sa pointe, bien visible au-dessus des zones. */
+#curseur-tension {
+  top: -7px;
+  bottom: -7px;
+  width: 8px;
+  margin-left: -4px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #fff, #dbeafe);
+  box-shadow:
+    0 0 0 2px #0b2a47,
+    0 0 12px rgba(255, 255, 255, 0.9);
+  transition: left 0.06s linear;
+}
+
+#curseur-tension::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -11px;
+  transform: translateX(-50%);
+  border: 7px solid transparent;
+  border-top-color: #fff;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.7));
+}
+
+/* Le conseil : une étiquette de la couleur du message. */
+#conseil {
+  display: inline-block;
+  height: auto;
+  min-height: 26px;
+  margin: 9px 0 8px;
+  padding: 2px 16px;
+  border-radius: 999px;
+  font-size: 17px;
+  background: rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 0 0 2px currentColor;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+/* La distance : le poisson avance du large (à gauche) vers la canne (à droite). */
+#combat .barre.distance {
+  height: 14px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 calc(10% - 2px), rgba(255, 255, 255, 0.25) calc(10% - 2px) 10%),
+    rgba(0, 0, 0, 0.5);
+}
+
+#distance-valeur {
+  position: relative;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0ea5e9, #7dd3fc);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.45);
+  transition: width 0.15s linear;
+}
+
+#distance-valeur::after {
+  content: '🐟';
+  position: absolute;
+  right: -13px;
+  top: 50%;
+  font-size: 22px;
+  line-height: 1;
+  transform: translateY(-50%) scaleX(-1);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
+}
+
+#combat .etiquette.petite {
+  margin-top: 7px;
+}
+
+/* L'énergie du poisson, à droite : un tube gradué qui se vide. */
+#energie {
+  right: 24px;
+  top: 252px;
+  bottom: 240px;
+  width: 78px;
+}
+
+#energie::before {
+  content: '💪';
+  font-size: 22px;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+}
+
+#energie .barre-verticale {
+  width: 30px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.5);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.7),
+    0 0 0 2px rgba(255, 255, 255, 0.3);
+}
+
+#energie .barre-verticale::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(0deg, transparent 0 calc(20% - 2px), rgba(0, 0, 0, 0.45) calc(20% - 2px) 20%);
+  border-radius: inherit;
+}
+
+#energie-valeur {
+  border-radius: 999px;
+  box-shadow: inset 5px 0 0 rgba(255, 255, 255, 0.3);
+  transition:
+    height 0.2s linear,
+    background 0.3s;
+}
+
+#energie-titre {
+  font-size: 12px;
+  font-weight: bold;
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: rgba(12, 38, 66, 0.8);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.18);
+}
+
+#energie.alerte .barre-verticale {
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.7),
+    0 0 0 3px #ef4444,
+    0 0 18px #ef4444;
+  animation: energie-alerte 0.5s ease-in-out infinite alternate;
+}
+
+@keyframes energie-alerte {
+  to {
+    transform: scale(1.06);
+  }
+}
+
+/* La consigne du bas tient entre le seau (à gauche) et l'équipement (à droite), sans les recouvrir. */
+#indice {
+  left: 290px;
+  right: 290px;
+  transform: none;
+  text-align: center;
+  white-space: normal;
+}
+
+/* ---------- Fenêtres plus larges, fiches de la collection plus aérées ---------- */
+.panneau.large {
+  width: min(1120px, 95vw);
+  height: min(720px, 90vh);
+}
+
+.co-fiches {
+  /* Deux fiches de front dans la fenêtre élargie : chaque texte a la place de tenir sur sa ligne. */
+  grid-template-columns: repeat(auto-fill, minmax(470px, 1fr));
+  gap: 12px;
+}
+
+.co-fiche {
+  gap: 16px;
+  padding: 14px 16px 14px 14px;
+}
+
+.co-portrait {
+  width: 118px;
+}
+
+.co-fiche .nom {
+  font-size: 19px;
+}
+
+.co-fiche .detail {
+  font-size: 13.5px;
+  line-height: 1.5;
+  margin-bottom: 4px;
+}
+
+.co-progres {
+  height: 7px;
+  margin: 8px 0 5px;
+}
+
+.co-savoir {
+  grid-template-columns: 24px 66px 1fr;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.co-gout {
+  margin-bottom: 5px;
+}
+
+.co-leurre img {
+  width: 22px;
+  height: 22px;
+}
+
+/* Fiche d'un poisson connu : en haut l'image avec le nom et la progression ; dessous, sur toute la largeur,
+   ce qu'on sait de lui (où, quand, quoi) et le bonus de maîtrise. */
+.co-fiche.connue {
+  display: block;
+}
+
+.co-tete {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.co-tete .grandit {
+  flex: 1;
+  min-width: 0;
+}
+
+.co-infos {
+  margin-top: 14px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+/* ---------- Jauge du lancer : le bouchon part de la plage et file vers le large ---------- */
+#jauge-force {
+  width: min(600px, 86vw);
+  padding: 10px 18px 14px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(14, 50, 86, 0.82), rgba(8, 30, 54, 0.82));
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 209, 102, 0.55),
+    0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+#jauge-force .etiquette {
+  font-size: 15px;
+  font-weight: bold;
+  letter-spacing: 0.04em;
+  margin-bottom: 12px;
+}
+
+.jauge-lancer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#jauge-force .borne {
+  font-size: 22px;
+  width: 28px;
+  flex: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+}
+
+/* La piste : de l'eau, graduée tous les dixièmes, de plus en plus profonde vers le large. */
+#jauge-force .barre {
+  flex: 1;
+  height: 22px;
+  overflow: visible;
+  border-radius: 999px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 calc(10% - 2px), rgba(255, 255, 255, 0.28) calc(10% - 2px) 10%),
+    linear-gradient(90deg, #3fc4d6, #1c86c4 55%, #0c4f8a);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.55),
+    0 0 0 2px rgba(255, 255, 255, 0.25);
+}
+
+/* Le fil qui se déroule : fin, clair, de plus en plus chaud quand on force. */
+#force-valeur {
+  position: relative;
+  height: 6px;
+  top: 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ffffff, #ffe08a 60%, #ff7b54);
+  background-size: min(520px, 70vw) 100%;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.7);
+}
+
+/* Au bout du fil, le bouchon rouge et blanc, avec son antenne. */
+#force-valeur::after {
+  content: '';
+  position: absolute;
+  right: -13px;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  background: linear-gradient(180deg, #e63946 0 50%, #ffffff 50% 100%);
+  box-shadow:
+    0 0 0 2px #0b2a47,
+    0 3px 6px rgba(0, 0, 0, 0.5),
+    inset -4px -3px 0 rgba(0, 0, 0, 0.12);
+}
+
+#force-valeur::before {
+  content: '';
+  position: absolute;
+  right: -2px;
+  top: -19px;
+  width: 4px;
+  height: 12px;
+  border-radius: 2px;
+  background: #222;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.5);
+}
+
+/* ---------- Jauge du moulinet (pendant l'attente) : l'appât immobile ou vivant, le leurre à la bonne vitesse ---------- */
+#jauge-ramene {
+  position: absolute;
+  bottom: 100px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(520px, 80vw);
+  padding: 10px 18px 10px;
+  border-radius: 18px;
+  text-align: center;
+  background: linear-gradient(180deg, rgba(14, 50, 86, 0.78), rgba(8, 30, 54, 0.78));
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 209, 102, 0.5),
+    0 8px 22px rgba(0, 0, 0, 0.3);
+}
+
+#jauge-ramene .etiquette {
+  font-size: 15px;
+  font-weight: bold;
+  letter-spacing: 0.03em;
+  margin-bottom: 14px;
+}
+
+#jauge-ramene .borne {
+  font-size: 22px;
+  width: 28px;
+  flex: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+}
+
+#jauge-ramene .barre {
+  flex: 1;
+  height: 20px;
+  overflow: visible;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.5);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.6),
+    0 0 0 2px rgba(255, 255, 255, 0.22);
+}
+
+/* Avec un bouchon, toutes les vitesses se valent : à gauche le fond sableux (appât posé), à droite l'eau vive. */
+#jauge-ramene.libre .barre {
+  background: linear-gradient(90deg, #b9965a, #8a7a5a 22%, #2f6f96 60%, #38bdf8);
+}
+
+#jauge-ramene.libre #ramene-zone {
+  display: none;
+}
+
+/* Sans bouchon : la plage de vitesse où le leurre nage bien. */
+#ramene-zone {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #a7f3c0, #4ade80 45%, #22a35a);
+  box-shadow:
+    0 0 12px rgba(74, 222, 128, 0.75),
+    inset 0 2px 0 rgba(255, 255, 255, 0.5);
+}
+
+/* Le curseur : la même goupille blanche que pendant le combat. */
+#ramene-curseur {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 8px;
+  margin-left: -4px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #fff, #dbeafe);
+  box-shadow:
+    0 0 0 2px #0b2a47,
+    0 0 12px rgba(255, 255, 255, 0.9);
+  transition: left 0.08s linear;
+}
+
+#ramene-curseur::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -11px;
+  transform: translateX(-50%);
+  border: 7px solid transparent;
+  border-top-color: #fff;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.7));
+}
+
+#ramene-avis {
+  display: inline-block;
+  margin-top: 9px;
+  padding: 1px 14px;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: bold;
+  background: rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 0 0 2px currentColor;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+/* Carte de prise : l'aiguille et la règle sont animées par le code (elles partent de zéro avec les chiffres). */
+#prise svg .aiguille,
+#prise svg .barre {
+  animation: none;
+}
+
+/* La caisse allumée change pendant la pesée : chaque nouvelle caisse « saute » tout de suite, sans attendre. */
+#prise .caisse.choisie {
+  animation-delay: 0s;
+  animation-duration: 0.28s;
+}
+
+/* ---------- Combat : la tension de la ligne et l'arc de la canne ---------- */
+#combat {
+  width: min(720px, 92vw);
+}
+
+#combat .etiquette {
+  margin-bottom: 8px;
+}
+
+.combat-corps {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.combat-jauges {
+  flex: 1;
+  min-width: 0;
+}
+
+#combat .titre-jauge {
+  margin-bottom: 22px;
+  font-size: 13px;
+  font-weight: bold;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #ffd166;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+/* À gauche, la ligne molle : le poisson se décroche. À droite, la ligne trop tendue : elle casse. */
+#combat .barre.tension {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+#zone-molle {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: 15%;
+  border-radius: 999px 0 0 999px;
+  background: repeating-linear-gradient(45deg, #38bdf8 0 7px, #0369a1 7px 14px);
+  opacity: 0.85;
+}
+
+#zone-rouge {
+  width: 15%;
+}
+
+.legende-tension {
+  display: flex;
+  justify-content: space-between;
+  margin: 5px 36px 0;
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.legende-tension span:first-child {
+  color: #7dd3fc;
+}
+
+.legende-tension span:last-child {
+  color: #fca5a5;
+}
+
+#conseil {
+  margin: 6px 0 8px;
+}
+
+/* L'arc de la canne : l'aiguille (la canne) se lève ; vert tant qu'on tire raisonnablement, rouge quand on force. */
+#jauge-canne {
+  flex: none;
+  width: 100px;
+  padding: 6px 6px 4px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.28);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.14);
+}
+
+#jauge-canne svg {
+  display: block;
+  width: 100%;
+}
+
+#jauge-canne path {
+  fill: none;
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+
+#jauge-canne .fond {
+  stroke: rgba(0, 0, 0, 0.55);
+  stroke-width: 13;
+}
+
+#jauge-canne .bon {
+  stroke: #4ade80;
+}
+
+#jauge-canne .trop {
+  stroke: #ef4444;
+}
+
+#jauge-canne .tige {
+  stroke: #f5e6c8;
+  stroke-width: 4;
+  stroke-linecap: round;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.8));
+}
+
+#jauge-canne .pointe {
+  fill: #fff;
+  stroke: #0b2a47;
+  stroke-width: 1.5;
+}
+
+#jauge-canne .pivot {
+  fill: #b5651d;
+  stroke: #0b2a47;
+  stroke-width: 2;
+}
+
+#jauge-canne .titre-jauge {
+  margin: 2px 0 0;
+}
+
+#jauge-canne.levee {
+  box-shadow:
+    inset 0 0 0 2px rgba(74, 222, 128, 0.8),
+    0 0 12px rgba(74, 222, 128, 0.45);
+}
+
+#jauge-canne.force {
+  box-shadow:
+    inset 0 0 0 2px #ef4444,
+    0 0 14px rgba(239, 68, 68, 0.7);
+  animation: canne-force 0.35s linear infinite alternate;
+}
+
+@keyframes canne-force {
+  to {
+    background: rgba(239, 68, 68, 0.35);
+  }
+}
+
+/* L'énergie du poisson est dans le panneau du combat, à gauche des jauges (en face de l'arc de la canne) :
+   tout ce qu'il faut surveiller est au même endroit. */
+#combat #energie {
+  position: static;
+  flex: none;
+  align-self: stretch;
+  width: 78px;
+  min-height: 150px;
+  padding: 6px 6px 4px;
+  gap: 4px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.28);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.14);
+}
+
+#combat #energie::before {
+  font-size: 18px;
+  line-height: 1;
+}
+
+#combat #energie-titre {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #ffd166;
+}
+
+#combat {
+  width: min(730px, 92vw);
+}
+
+/* Le panneau du combat est posé tout en bas et resserré, pour laisser la vue au poisson. */
+#combat {
+  bottom: 16px;
+  padding: 8px 14px 8px;
+}
+
+#combat .etiquette {
+  margin-bottom: 4px;
+  font-size: 14px;
+}
+
+#combat .etiquette.petite {
+  display: none;
+}
+
+#combat .combat-jauges .titre-jauge {
+  margin-bottom: 16px;
+}
+
+#combat #energie {
+  min-height: 120px;
+}
+
+/* (La consigne du bas ne sert pas pendant le combat : les touches sont rappelées dans le panneau.) */
+#hud:has(#combat:not(.cache)) #indice {
+  display: none;
+}
+
+/* ---------- Équipement : performances du matériel, et trois colonnes (canne, moulinet, leurre) ---------- */
+.colonnes.trois {
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 12px;
+}
+.colonnes.trois .ligne {
+  flex-wrap: wrap;
+}
+.colonnes.trois .ligne .grandit {
+  min-width: 120px;
+}
+.stats-materiel {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px 18px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.07);
+}
+.stats-materiel h3 {
+  grid-column: 1 / -1;
+  margin: 0 0 2px;
+  font-size: 15px;
+}
+.stat-materiel {
+  display: grid;
+  grid-template-columns: 96px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.stat-materiel .nom-stat {
+  opacity: 0.9;
+  white-space: nowrap;
+}
+.stat-materiel .barre-stat {
+  height: 9px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+.stat-materiel .barre-stat i {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #38bdf8, #ffd166);
+}
+.stat-materiel b {
+  min-width: 46px;
+  text-align: right;
+  color: #ffd166;
+}
+
+/* Combat : l'hameçon est en train de se décrocher (ligne molle depuis trop longtemps). */
+#combat.decroche #zone-molle {
+  animation: clignote-molle 0.45s ease-in-out infinite alternate;
+}
+@keyframes clignote-molle {
+  from { filter: brightness(1); }
+  to { filter: brightness(2.2); box-shadow: 0 0 10px #38bdf8; }
+}
+
+/* ---------- Badges de pêcheur ---------- */
+.grille-badges {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+}
+.badge {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  text-align: center;
+  opacity: 0.75;
+}
+.badge .medaille {
+  width: 54px;
+  height: 54px;
+  margin: 0 auto 6px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  filter: grayscale(1);
+}
+.badge.gagne {
+  opacity: 1;
+  background: rgba(255, 209, 102, 0.14);
+  outline: 2px solid rgba(255, 209, 102, 0.6);
+}
+.badge.gagne .medaille {
+  filter: none;
+  background: radial-gradient(circle at 35% 30%, #fff3c4, #ffd166 55%, #c98a1a);
+  border-color: #fff3c4;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+.badge .nom {
+  font-weight: bold;
+}
+.badge .ouvre {
+  font-size: 12px;
+  color: #9fd8ff;
+  margin-top: 2px;
+}
+.badge .obtenu {
+  color: #7ee2a0;
+  font-weight: bold;
+  margin-top: 4px;
+}
+.badge .barre-stat {
+  height: 8px;
+  margin: 6px 0 2px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+.badge .barre-stat i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #ffd166);
+}
+
+/* Les médailles sont maintenant des dessins : plus de pastille ronde autour. */
+.badge .medaille,
+.badge.gagne .medaille {
+  width: 64px;
+  height: 74px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.badge .medaille {
+  filter: grayscale(1) brightness(0.75);
+  opacity: 0.6;
+}
+.badge.gagne .medaille {
+  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.45));
+  opacity: 1;
+}
+
+/* ---------- Barre de raccourcis : équipement, carte, inventaire ---------- */
+#raccourcis {
+  position: absolute;
+  top: 106px;
+  left: 14px;
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+#raccourcis .raccourci {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: rgba(10, 40, 70, 0.6);
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  cursor: pointer;
+  transition: transform 0.1s, background 0.1s;
+}
+#raccourcis .raccourci:hover {
+  background: rgba(30, 90, 140, 0.85);
+  transform: translateY(-2px);
+}
+#raccourcis .raccourci kbd {
+  position: absolute;
+  right: -5px;
+  bottom: -6px;
+  min-width: 18px;
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: #ffd166;
+  color: #1b2a3a;
+  font: bold 11px "Trebuchet MS", sans-serif;
+  text-align: center;
+  text-shadow: none;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+/* La sieste dans le hamac : l'écran s'assombrit doucement, puis se rallume. */
+#sommeil {
+  position: fixed;
+  inset: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #05070f;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1.6s ease-in-out;
+}
+
+#sommeil.actif {
+  opacity: 1;
+}
+
+#sommeil span {
+  font-size: 72px;
+  animation: sommeil-flotte 2.4s ease-in-out infinite;
+}
+
+@keyframes sommeil-flotte {
+  0%,
+  100% {
+    transform: translateY(8px) scale(0.95);
+  }
+  50% {
+    transform: translateY(-10px) scale(1.08);
+  }
+}
+
+/* La carte : sous la souris, la zone pointée et les poissons qu'on peut y pêcher s'allument. */
+#grande-carte canvas {
+  cursor: crosshair;
+}
+
+.gc-zone {
+  transition: background 0.15s;
+}
+
+.gc-zone.pointee {
+  background: rgba(255, 209, 102, 0.16);
+  outline: 2px solid rgba(255, 209, 102, 0.7);
+}
+
+.gc-poissons img,
+.gc-poissons .inconnu {
+  transition:
+    opacity 0.15s,
+    transform 0.15s;
+}
+
+.gc-legende.pointe [data-poisson]:not(.possible) {
+  opacity: 0.22;
+  filter: grayscale(0.8);
+}
+
+.gc-legende.pointe [data-poisson].possible {
+  opacity: 1;
+  transform: scale(1.1);
+  box-shadow:
+    0 0 0 2px #ffd166,
+    0 0 10px rgba(255, 209, 102, 0.8);
+}
+
+/* Pendant le combat : la longueur de fil sortie, et ce qu'il reste sur le moulinet. */
+#longueur-ligne {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 6px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.85);
+  font-variant-numeric: tabular-nums;
+}
+
+#longueur-ligne b {
+  color: #fff;
+}
+
+#ligne-reserve-bloc.juste,
+#ligne-reserve-bloc.juste b {
+  color: #fb923c;
+}
+
+#ligne-reserve-bloc.critique,
+#ligne-reserve-bloc.critique b {
+  color: #ef4444;
+  animation: ligne-critique 0.5s steps(2) infinite;
+}
+
+@keyframes ligne-critique {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* (Cinq parties : sur un petit écran, la liste défile au lieu de déborder.) */
+.emplacements {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+/* Le vent, dans l'en-tête de la carte. */
+.gc-vent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  margin-right: 18px;
+  font-size: 14px;
+  color: #e8f4ff;
+  white-space: nowrap;
+}
+
+.gc-vent svg {
+  flex: none;
+  color: #bfe9ff;
+}
+
+/* L'annonce d'un nouveau badge : une carte dorée qui surgit sous l'heure, puis s'efface. */
+.annonce-badge {
+  position: absolute;
+  top: 132px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 26px 14px 18px;
+  max-width: min(560px, 80vw);
+  border-radius: 18px;
+  border: 3px solid #ffd166;
+  background: linear-gradient(160deg, rgba(20, 58, 96, 0.96), rgba(9, 30, 54, 0.96));
+  box-shadow: 0 0 28px rgba(255, 209, 102, 0.55), 0 8px 22px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  z-index: 30;
+  animation: badge-surgit 0.55s cubic-bezier(0.2, 1.5, 0.4, 1);
+  transition: opacity 0.4s, transform 0.4s;
+}
+
+.annonce-badge.part {
+  opacity: 0;
+  transform: translateX(-50%) translateY(-14px);
+}
+
+.annonce-badge .medaille {
+  flex: none;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 38px;
+  background: radial-gradient(circle at 35% 30%, #fff3c4, #ffd166 55%, #d99a1c);
+  box-shadow: inset 0 -3px 6px rgba(120, 70, 0, 0.45), 0 0 14px rgba(255, 209, 102, 0.7);
+  animation: badge-brille 1.6s ease-in-out infinite;
+}
+
+.annonce-badge .titre {
+  font-size: 13px;
+  font-weight: bold;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #ffd166;
+}
+
+.annonce-badge .nom {
+  font-size: 24px;
+  font-weight: bold;
+  color: #ffffff;
+}
+
+.annonce-badge .detail {
+  font-size: 15px;
+  color: #c8ffd4;
+  margin-top: 2px;
+}
+
+.annonce-badge .aide {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.6);
+  margin-top: 3px;
+}
+
+@keyframes badge-surgit {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.6);
+  }
+}
+
+@keyframes badge-brille {
+  50% {
+    box-shadow: inset 0 -3px 6px rgba(120, 70, 0, 0.45), 0 0 26px rgba(255, 225, 140, 1);
+  }
+}

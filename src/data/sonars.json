@@ -1,0 +1,55 @@
+{
+  "sonars": [
+    {
+      "id": "oeil",
+      "nom": "À l'œil nu",
+      "icone": "👁️",
+      "description": "Sans rien, tu ne repères que les poissons tout près de toi : les reflets du soleil cachent le reste.",
+      "portee": 25,
+      "prix": 0
+    },
+    {
+      "id": "lunettes",
+      "nom": "Lunettes polarisées",
+      "icone": "🕶️",
+      "description": "Elles coupent les reflets sur l'eau : on voit les poissons sous la surface, un peu plus loin.",
+      "portee": 45,
+      "prix": 130
+    },
+    {
+      "id": "lunettes-pro",
+      "nom": "Lunettes polarisées de pêcheur",
+      "icone": "🕶️",
+      "description": "Des verres de qualité : les bancs autour de la plage et du ponton se voient bien.",
+      "portee": 75,
+      "prix": 600
+    },
+    {
+      "id": "peche",
+      "nom": "Sonar de pêche",
+      "icone": "📡",
+      "bip": true,
+      "description": "Un vrai sonar : il envoie une onde et repère les bancs jusqu’au large.",
+      "portee": 130,
+      "prix": 2500
+    },
+    {
+      "id": "pro",
+      "nom": "Sonar professionnel",
+      "icone": "📡",
+      "bip": true,
+      "description": "Un appareil puissant, idéal en bateau pour trouver les gros bancs.",
+      "portee": 230,
+      "prix": 15000
+    },
+    {
+      "id": "abysses",
+      "nom": "Sonar des abysses",
+      "icone": "📡",
+      "bip": true,
+      "description": "Il voit presque toute la mer, jusqu'aux bancs de la haute mer.",
+      "portee": 420,
+      "prix": 90000
+    }
+  ]
+}

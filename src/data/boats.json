@@ -1,0 +1,52 @@
+{
+  "bateaux": [
+    {
+      "id": "kayak",
+      "nom": "Kayak",
+      "description": "Un kayak léger, à la pagaie : il t'emmène jusqu'aux bouées jaunes, au bout du bord de mer, pas plus loin.",
+      "prix": 250,
+      "zone": "bord",
+      "vitesse": 6.5,
+      "longueur": 3.6,
+      "largeur": 0.78,
+      "hauteur": 0.4,
+      "couleur": "#dc2f4a"
+    },
+    {
+      "id": "canot",
+      "nom": "Canot",
+      "description": "Un petit canot pour aller pêcher au large.",
+      "prix": 500,
+      "zone": "large",
+      "vitesse": 9,
+      "longueur": 4,
+      "largeur": 1.6,
+      "hauteur": 0.7,
+      "couleur": "#b5651d"
+    },
+    {
+      "id": "moteur",
+      "nom": "Bateau à moteur",
+      "description": "Deux fois plus rapide que le canot, pour explorer le large.",
+      "prix": 5000,
+      "zone": "large",
+      "vitesse": 20,
+      "longueur": 6,
+      "largeur": 2.2,
+      "hauteur": 0.9,
+      "couleur": "#f1f5f9"
+    },
+    {
+      "id": "chalutier",
+      "nom": "Chalutier",
+      "description": "Un grand bateau de pêche capable d'affronter la haute mer.",
+      "prix": 50000,
+      "zone": "hauteMer",
+      "vitesse": 15,
+      "longueur": 12,
+      "largeur": 4,
+      "hauteur": 1.6,
+      "couleur": "#1d4e89"
+    }
+  ]
+}

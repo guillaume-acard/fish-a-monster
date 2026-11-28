@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws:"
+    />
+    <title>Fisher Monster</title>
+    <!-- Écran de chargement : ses styles sont ici, car la feuille de style du jeu n'arrive qu'avec le jeu. -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #0b3557;
+      }
+      #chargement {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        overflow: hidden;
+        font-family: 'Trebuchet MS', 'Segoe UI', sans-serif;
+        color: #fff;
+        background: linear-gradient(#2a9fd6 0%, #1670a8 38%, #0b3557 100%);
+        transition: opacity 0.6s ease;
+      }
+      #chargement.fini {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #chargement h1 {
+        margin: 0;
+        font-size: clamp(40px, 8vw, 84px);
+        text-shadow: 0 4px 0 rgba(0, 0, 0, 0.25);
+      }
+      #chargement h1 span {
+        color: #ffd166;
+      }
+      #chargement p {
+        margin: 0;
+        font-size: 20px;
+        opacity: 0.85;
+        animation: chargement-souffle 1.6s ease-in-out infinite;
+      }
+      /* Le poisson traverse l'écran de gauche à droite en ondulant. */
+      #chargement .nage {
+        position: absolute;
+        left: 0;
+        top: 68%;
+        width: clamp(180px, 24vw, 340px);
+        animation: chargement-traverse 4.5s linear infinite;
+      }
+      #chargement .nage img {
+        display: block;
+        width: 100%;
+        filter: drop-shadow(0 10px 12px rgba(0, 0, 0, 0.35));
+        animation: chargement-ondule 0.9s ease-in-out infinite alternate;
+      }
+      #chargement .bulle {
+        position: absolute;
+        bottom: -30px;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        border: 2px solid rgba(255, 255, 255, 0.55);
+        animation: chargement-bulle 5s linear infinite;
+      }
+      @keyframes chargement-traverse {
+        from {
+          transform: translateX(-110%);
+        }
+        to {
+          transform: translateX(100vw);
+        }
+      }
+      @keyframes chargement-ondule {
+        from {
+          transform: translateY(-10px) rotate(-3deg);
+        }
+        to {
+          transform: translateY(10px) rotate(3deg);
+        }
+      }
+      @keyframes chargement-souffle {
+        50% {
+          opacity: 0.45;
+        }
+      }
+      @keyframes chargement-bulle {
+        to {
+          transform: translateY(-110vh) translateX(20px);
+          opacity: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="chargement">
+      <h1>Fisher <span>Monster</span></h1>
+      <p>Chargement…</p>
+      <div class="nage"><img src="./poissons/bar.webp" alt="" /></div>
+      <div class="bulle" style="left: 12%; animation-delay: -1s"></div>
+      <div class="bulle" style="left: 31%; animation-delay: -3.2s; width: 9px; height: 9px"></div>
+      <div class="bulle" style="left: 58%; animation-delay: -2s"></div>
+      <div class="bulle" style="left: 77%; animation-delay: -4.1s; width: 20px; height: 20px"></div>
+      <div class="bulle" style="left: 90%; animation-delay: -0.4s; width: 9px; height: 9px"></div>
+    </div>
+    <canvas id="jeu"></canvas>
+
+    <!-- Affichage pendant le jeu -->
+    <div id="hud" class="cache">
+      <div id="info-heure"></div>
+      <div id="argent">🪙 <span id="argent-valeur">0</span></div>
+      <div id="infos">
+        <div id="info-zone"></div>
+      </div>
+      <div id="raccourcis">
+        <div class="raccourci" data-raccourci="equipement" title="Équipement (R)">🎣<kbd>R</kbd></div>
+        <div class="raccourci" data-raccourci="carte" title="Carte de l'île (M)">🗺️<kbd>M</kbd></div>
+        <div class="raccourci" data-raccourci="inventaire" title="Inventaire, collection et badges (I)">🎒<kbd>I</kbd></div>
+      </div>
+      <div id="equipement-hud"></div>
+      <div id="seau"></div>
+      <div id="carte"><canvas id="carte-toile"></canvas><div id="carte-sonar"></div></div>
+      <div id="viseur"></div>
+      <div id="alerte" class="cache"></div>
+      <div id="toasts"></div>
+      <div id="indice" class="cache"></div>
+
+      <div id="jauge-force" class="cache">
+        <div class="etiquette">Force du lancer</div>
+        <div class="jauge-lancer">
+          <span class="borne" title="Tout près">🏖️</span>
+          <div class="barre"><div id="force-valeur"></div></div>
+          <span class="borne" title="Au large">🌊</span>
+        </div>
+      </div>
+
+      <!-- Pendant l'attente : comment l'appât est animé (ou à quelle vitesse ramener le leurre). -->
+      <div id="jauge-ramene" class="cache">
+        <div class="etiquette" id="ramene-titre"></div>
+        <div class="jauge-lancer">
+          <span class="borne" id="ramene-gauche"></span>
+          <div class="barre">
+            <div id="ramene-zone"></div>
+            <div id="ramene-curseur"></div>
+          </div>
+          <span class="borne" id="ramene-droite"></span>
+        </div>
+        <div id="ramene-avis"></div>
+      </div>
+
+      <div id="combat" class="cache">
+        <div class="etiquette">Mouline : <b>clic gauche</b> · Lève la canne : maintiens <b>ESPACE</b></div>
+        <div class="combat-corps">
+          <div id="energie" class="cache">
+            <div class="barre-verticale"><div id="energie-valeur"></div></div>
+            <div id="energie-titre">Énergie du poisson</div>
+          </div>
+          <div class="combat-jauges">
+            <div class="titre-jauge">Tension de la ligne</div>
+            <div class="jauge-tension">
+              <span class="borne" title="Ligne molle : le poisson se décroche">🪝</span>
+              <div class="barre tension">
+                <div id="zone-molle"></div>
+                <div id="zone-verte"></div>
+                <div id="zone-rouge"></div>
+                <div id="curseur-tension"></div>
+              </div>
+              <span class="borne" title="Ligne trop tendue : elle casse">💥</span>
+            </div>
+            <div class="legende-tension"><span>molle : il se décroche</span><span>trop tendue : elle casse</span></div>
+            <div id="conseil"></div>
+            <div class="jauge-distance">
+              <span class="borne">🌊</span>
+              <div class="barre distance"><div id="distance-valeur"></div></div>
+              <span class="borne">🎣</span>
+            </div>
+            <div id="longueur-ligne" title="Longueur de fil sortie, et ce qu'il reste sur le moulinet avant que la ligne casse">
+              <span>🧵 Ligne sortie : <b id="ligne-sortie">0 m</b></span>
+              <span id="ligne-reserve-bloc">Reste sur le moulinet : <b id="ligne-reserve">0 m</b></span>
+            </div>
+          </div>
+          <div id="jauge-canne" title="Lever la canne fatigue le poisson, mais tend la ligne">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+              <path class="fond" d="M82.9 75.8 A70 70 0 0 0 20.1 18.3" />
+              <path class="bon" d="M82.9 75.8 A70 70 0 0 0 37.9 22.2" />
+              <path class="trop" d="M37.9 22.2 A70 70 0 0 0 20.1 18.3" />
+              <g id="canne-aiguille" transform="rotate(-10 14 88)">
+                <line class="tige" x1="14" y1="88" x2="92" y2="88" />
+                <circle class="pointe" cx="92" cy="88" r="3.4" />
+              </g>
+              <circle class="pivot" cx="14" cy="88" r="6" />
+            </svg>
+            <div class="titre-jauge">Canne</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="prise" class="panneau cache"></div>
+    <div id="inventaire" class="panneau large cache"></div>
+    <div id="boutique" class="panneau large cache"></div>
+    <div id="equipement" class="panneau large cache"></div>
+    <div id="tailleur" class="panneau large cache"></div>
+    <div id="restaurant" class="panneau large cache"></div>
+    <div id="chantier" class="panneau large cache"></div>
+    <div id="grande-carte" class="panneau large cache"></div>
+
+    <div id="sommeil"><span>💤</span></div>
+
+    <!-- Menus -->
+    <div id="menu-principal" class="ecran">
+      <h1 class="titre">Fisher <span>Monster</span></h1>
+      <p class="sous-titre">Du petit gobie… jusqu'au mégalodon !</p>
+      <div class="boutons">
+        <button data-action="nouvelle">Nouvelle partie</button>
+        <button data-action="charger">Charger une partie</button>
+        <button data-action="options">Options</button>
+        <button data-action="quitter">Quitter</button>
+      </div>
+    </div>
+    <div id="menu-parties" class="ecran sombre cache"></div>
+    <div id="menu-options" class="ecran sombre cache">
+      <h2>Options</h2>
+      <div class="options">
+        <label>Volume des bruitages <input id="option-volume" type="range" min="0" max="1" step="0.05" /></label>
+        <label>Volume de la musique <input id="option-volume-musique" type="range" min="0" max="1" step="0.05" /></label>
+        <label>Sensibilité de la souris <input id="option-sensibilite" type="range" min="0.2" max="3" step="0.1" /></label>
+        <label class="case"><input id="option-plein-ecran" type="checkbox" /> Plein écran (F11)</label>
+      </div>
+      <div class="boutons"><button data-action="retour">Retour</button></div>
+    </div>
+    <div id="menu-pause" class="ecran sombre cache">
+      <h2>Pause</h2>
+      <div class="boutons">
+        <button data-action="reprendre">Reprendre</button>
+        <button data-action="sauvegarder">Sauvegarder</button>
+        <button data-action="options">Options</button>
+        <button data-action="menu">Menu principal</button>
+        <button data-action="quitter">Quitter</button>
+      </div>
+      <p class="aide">
+        ZQSD ou flèches : se déplacer · Maj : courir · Espace : sauter (et ramener la ligne en pêchant) · Souris : regarder · E : agir / pêcher · I : inventaire · M : carte de l'île · R : équipement (canne et leurre) · F11 :
+        plein écran
+      </p>
+    </div>
+
+    <script type="module" src="/src/demarrage.ts"></script>
+  </body>
+</html>
