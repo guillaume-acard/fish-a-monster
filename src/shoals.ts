@@ -6,7 +6,7 @@
 import donnees from './data/sonars.json';
 import { activite } from './connaissance';
 import { avantagesBadges } from './badges';
-import { tirerPoids, tirerPoisson, type Espece, type Zone } from './fish';
+import { especeParId, tirerPoids, tirerPoisson, type Espece, type Zone } from './fish';
 import { generateur } from './outils3d';
 import type { Partie } from './save';
 import { BORD_MAX, ILOTS, LARGE_MAX, MONDE_MAX, RAYON_RIVAGE, distanceIle, eloignement, rayonZone, versLeLarge, zoneDe, type Ilot } from './world';
@@ -117,6 +117,29 @@ export interface Candidat {
 
 let prochainId = 1;
 
+/** Multijoueur : ce qui arrive à un poisson ou à un banc, et que les autres joueurs doivent apprendre tout de suite. */
+export type EvenementBanc =
+  | { k: 'peur'; x: number; z: number; f: number }
+  | { k: 'pris'; id: number }
+  | { k: 'ligne'; id: number; v: boolean };
+
+/** Un poisson dans un instantané : identifiant, espèce, poids, rayon, phase, vitesse, profondeur, audace, au bout d'une ligne. */
+type PoissonTransmis = [number, string, number, number, number, number, number, number, number];
+/** Un banc dans un instantané : ancre (x, z), nombre de poissons, peur, séjour restant, espèce principale, poissons. */
+type BancTransmis = [number, number, number, number, number, string, PoissonTransmis[]];
+/**
+ * Multijoueur : l'état de tous les bancs à un instant, envoyé par celui qui les calcule (« l'arbitre ») aux autres.
+ * (Ce qui ne change jamais — la zone de chaque banc, son anneau de mer — est le même chez tout le monde.)
+ */
+export interface InstantaneBancs {
+  temps: number;
+  bancs: BancTransmis[];
+}
+
+const arrondi = (v: number, k = 1000) => Math.round(v * k) / k;
+/** Un poisson au bout de la ligne d'un autre joueur le reste ce temps-là sans nouvelles (son jeu le rappelle sans cesse). */
+const DUREE_LIGNE = 8;
+
 export class Bancs {
   liste: Banc[] = [];
   /** Les bons coins (les remous) : quand un banc déménage, il s'installe souvent sur l'un d'eux. */
@@ -124,6 +147,19 @@ export class Bancs {
   private temps = 0;
   /** Heure du jeu (0 à 24) : chaque espèce a ses heures, où elle est plus nombreuse. */
   heure = 8;
+  /**
+   * Multijoueur : vrai quand c'est un autre joueur qui calcule les bancs. On se contente alors de faire nager
+   * les poissons entre deux instantanés ; les naissances et les déménagements viennent de lui.
+   */
+  replique = false;
+  /** Multijoueur : appelé à chaque événement à faire connaître aux autres joueurs. */
+  surEvenement: ((e: EvenementBanc) => void) | null = null;
+  /** Les poissons au bout de MA ligne. */
+  private miens = new Set<number>();
+  /** Les poissons au bout de la ligne d'un autre joueur : identifiant -> moment où on l'oublie. */
+  private lignes = new Map<number, number>();
+  /** Les poissons qui viennent d'être pris : un instantané parti juste avant ne doit pas les faire revenir. */
+  private disparus = new Map<number, number>();
 
   constructor() {
     const h = generateur(2024);
@@ -319,6 +355,13 @@ export class Bancs {
 
   /** Le poisson a été pris : il quitte son banc pour de bon. */
   retirer(individu: Individu): void {
+    this.miens.delete(individu.id);
+    this.oter(individu);
+    this.surEvenement?.({ k: 'pris', id: individu.id });
+  }
+
+  private oter(individu: Individu): void {
+    this.disparus.set(individu.id, this.temps);
     for (const b of this.liste) {
       const i = b.individus.indexOf(individu);
       if (i >= 0) {
@@ -329,14 +372,128 @@ export class Bancs {
     }
   }
 
+  /** Ce poisson vient vers mon appât ou se bat au bout de ma ligne (ou bien il est reparti) : les autres ne peuvent plus le prendre. */
+  accrocher(individu: Individu, enLigne: boolean): void {
+    individu.enLigne = enLigne;
+    if (enLigne) this.miens.add(individu.id);
+    else this.miens.delete(individu.id);
+    this.surEvenement?.({ k: 'ligne', id: individu.id, v: enLigne });
+  }
+
+  /** Multijoueur : à appeler toutes les deux ou trois secondes, pour rappeler aux autres quels poissons je tiens. */
+  rappelerLignes(): void {
+    for (const id of this.miens) this.surEvenement?.({ k: 'ligne', id, v: true });
+  }
+
+  private trouver(id: number): Individu | null {
+    for (const b of this.liste) for (const p of b.individus) if (p.id === id) return p;
+    return null;
+  }
+
+  /** Multijoueur : un autre joueur a effrayé, accroché ou pris un poisson. */
+  recevoir(e: EvenementBanc): void {
+    if (e.k === 'peur') {
+      this.apeurer(e.x, e.z, e.f);
+      return;
+    }
+    const individu = this.trouver(e.id);
+    if (e.k === 'pris') {
+      this.lignes.delete(e.id);
+      if (individu) this.oter(individu);
+      else this.disparus.set(e.id, this.temps);
+    } else if (e.v) {
+      this.lignes.set(e.id, this.temps + DUREE_LIGNE);
+      if (individu) individu.enLigne = true;
+    } else {
+      this.lignes.delete(e.id);
+      if (individu && !this.miens.has(e.id)) individu.enLigne = false;
+    }
+  }
+
+  /** Multijoueur : tous les bancs tels qu'ils sont à cet instant (c'est l'arbitre qui les envoie). */
+  instantane(): InstantaneBancs {
+    return {
+      temps: arrondi(this.temps),
+      bancs: this.liste.map((b) => [
+        arrondi(b.ancreX),
+        arrondi(b.ancreZ),
+        arrondi(b.poissons),
+        arrondi(b.peur),
+        arrondi(b.sejour, 10),
+        b.dominante.id,
+        b.individus.map((p) => [p.id, p.espece.id, arrondi(p.poids, 10000), arrondi(p.rayon), arrondi(p.phase), arrondi(p.vitesse, 10000), arrondi(p.profondeur), arrondi(p.audace), p.enLigne ? 1 : 0]),
+      ]),
+    };
+  }
+
+  /**
+   * Multijoueur : reprend les bancs calculés par l'arbitre. Les poissons déjà connus sont mis à jour sur place
+   * (la pêche, les pélicans et l'aquarium gardent un œil sur eux), les nouveaux arrivent, les autres s'en vont.
+   */
+  appliquer(etat: InstantaneBancs): void {
+    if (!etat || !Array.isArray(etat.bancs) || etat.bancs.length !== this.liste.length) return;
+    this.temps = etat.temps;
+    etat.bancs.forEach((recu, i) => {
+      const b = this.liste[i];
+      const [ancreX, ancreZ, poissons, peur, sejour, dominante, individus] = recu;
+      b.ancreX = ancreX;
+      b.ancreZ = ancreZ;
+      b.poissons = poissons;
+      b.peur = peur;
+      b.sejour = sejour;
+      b.dominante = especeParId(dominante) ?? b.dominante;
+      const connus = new Map(b.individus.map((p) => [p.id, p]));
+      const suite: Individu[] = [];
+      for (const [id, idEspece, poids, rayon, phase, vitesse, profondeur, audace, enLigne] of individus) {
+        if (this.disparus.has(id)) continue;
+        const espece = especeParId(idEspece);
+        if (!espece) continue;
+        let p = connus.get(id);
+        if (p) connus.delete(id);
+        else p = { id, espece, poids, rayon, phase, vitesse, profondeur, enLigne: false, audace };
+        p.espece = espece;
+        p.poids = poids;
+        p.rayon = rayon;
+        p.phase = phase;
+        p.vitesse = vitesse;
+        p.profondeur = profondeur;
+        p.audace = audace;
+        p.enLigne = this.miens.has(id) || this.lignes.has(id) || enLigne === 1;
+        suite.push(p);
+        if (id >= prochainId) prochainId = id + 1;
+      }
+      // Le poisson que je tiens reste là, quoi qu'en dise l'instantané (il a pu partir juste avant ma touche).
+      for (const p of connus.values()) if (this.miens.has(p.id)) suite.push(p);
+      b.individus = suite;
+    });
+  }
+
+  /** Multijoueur : on quitte la partie en réseau, les bancs redeviennent ceux d'une partie en solitaire. */
+  detacher(): void {
+    this.replique = false;
+    this.surEvenement = null;
+    this.miens.clear();
+    this.lignes.clear();
+    this.disparus.clear();
+    for (const b of this.liste) for (const p of b.individus) p.enLigne = false;
+  }
+
   maj(dt: number): void {
     this.temps += dt;
+    // Multijoueur : on oublie les poissons pris il y a un moment, et les lignes dont on n'a plus de nouvelles.
+    for (const [id, quand] of this.disparus) if (this.temps - quand > 5) this.disparus.delete(id);
+    for (const [id, fin] of this.lignes) {
+      if (this.temps < fin) continue;
+      this.lignes.delete(id);
+      const individu = this.miens.has(id) ? null : this.trouver(id);
+      if (individu) individu.enLigne = false;
+    }
     for (const b of this.liste) {
       // Le banc se promène lentement autour de son ancre.
       b.x = b.ancreX + Math.sin(this.temps * 0.07 + b.phase) * 7;
       b.z = b.ancreZ + Math.cos(this.temps * 0.05 + b.phase * 1.7) * 7;
       b.poissons = Math.min(b.max, b.poissons + dt / REGLAGES_BANCS.repeuplement);
-      while (b.individus.length < Math.floor(b.poissons)) b.individus.push(this.naissance(b));
+      while (!this.replique && b.individus.length < Math.floor(b.poissons)) b.individus.push(this.naissance(b));
       b.peur *= Math.exp(-dt / REGLAGES_BANCS.calme);
       // Chaque poisson avance sur son cercle, un peu plus vite s'il a peur. (On fait avancer l'angle pas à pas :
       // le calculer d'après le temps écoulé faisait bondir tout le banc dès que la peur changeait.)
@@ -345,7 +502,7 @@ export class Bancs {
       // et un nouveau se forme ailleurs : les bons coins changent au fil du temps et des prises.
       // (Pas pendant qu'un de ses poissons est au bout de la ligne.)
       b.sejour -= dt * (b.poissons < 1.2 || b.peur > 0.85 ? 6 : 1);
-      if (b.sejour <= 0 && !b.individus.some((p) => p.enLigne)) {
+      if (!this.replique && b.sejour <= 0 && !b.individus.some((p) => p.enLigne)) {
         b.poissons = b.max * (0.5 + Math.random() * 0.5);
         b.peur = 0;
         // Une fois sur deux, il choisit un remous de ses eaux (les poissons y viennent plus souvent) ;
@@ -381,6 +538,11 @@ export class Bancs {
    * Une touche, un combat ou une prise effraie les bancs des alentours (`force` de 0 à 1).
    */
   effrayer(x: number, z: number, force: number): void {
+    this.apeurer(x, z, force);
+    this.surEvenement?.({ k: 'peur', x: arrondi(x, 10), z: arrondi(z, 10), f: force });
+  }
+
+  private apeurer(x: number, z: number, force: number): void {
     for (const b of this.liste) {
       const d = Math.hypot(b.x - x, b.z - z);
       if (d < REGLAGES_BANCS.rayonPeur) b.peur = Math.min(1, b.peur + force * (1 - (d / REGLAGES_BANCS.rayonPeur) * 0.6));

@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Fisher Monster</title>
-    <meta name="description" content="Fisher Monster – jeu de pêche en 3D. Du petit gobie… jusqu'au mégalodon !" />
+    <title>Fish a Monster</title>
+    <meta name="description" content="Fish a Monster – jeu de pêche en 3D. Du petit gobie… jusqu'au mégalodon !" />
     <link rel="icon" type="image/png" href="icon.png" />
     <style>
       * {
@@ -27,8 +27,8 @@
         text-align: center;
         background: linear-gradient(#2a9fd6 0%, #1670a8 38%, #0b3557 100%) fixed;
       }
-      .logo {
-        width: clamp(140px, 30vw, 220px);
+      h1 img.titre {
+        width: clamp(260px, 62vw, 560px);
         height: auto;
         filter: drop-shadow(0 12px 18px rgba(0, 0, 0, 0.35));
       }
@@ -119,19 +119,18 @@
     </style>
   </head>
   <body>
-    <img class="logo" src="icon.png" alt="" width="220" height="220" />
-    <h1>Fisher <span>Monster</span></h1>
+    <h1><img class="titre" src="logo.webp" alt="Fish a Monster" /></h1>
     <p class="sous-titre">Du petit gobie… jusqu'au mégalodon !</p>
 
     <div class="choix">
       <section class="carte">
         <h2>🖥️ Application</h2>
         <p>La meilleure expérience, en plein écran.</p>
-        <a id="telecharger" class="bouton" href="RELEASES/latest/download/Fisher-Monster-Setup.exe">Télécharger pour Windows</a>
+        <a id="telecharger" class="bouton" href="RELEASES/latest/download/Fish-a-Monster-Setup.exe">Télécharger pour Windows</a>
         <p class="autres" id="autres">
           Aussi pour
-          <a href="RELEASES/latest/download/Fisher-Monster-mac.dmg">macOS</a> ·
-          <a href="RELEASES/latest/download/Fisher-Monster-linux.AppImage">Linux</a>
+          <a href="RELEASES/latest/download/Fish-a-Monster-mac.dmg">macOS</a> ·
+          <a href="RELEASES/latest/download/Fish-a-Monster-linux.AppImage">Linux</a>
         </p>
       </section>
       <section class="carte">
@@ -148,9 +147,9 @@
       // Le bouton principal propose le fichier qui correspond au système du visiteur.
       const base = 'RELEASES/latest/download/';
       const systemes = {
-        windows: { nom: 'Windows', fichier: 'Fisher-Monster-Setup.exe' },
-        mac: { nom: 'macOS', fichier: 'Fisher-Monster-mac.dmg' },
-        linux: { nom: 'Linux', fichier: 'Fisher-Monster-linux.AppImage' },
+        windows: { nom: 'Windows', fichier: 'Fish-a-Monster-Setup.exe' },
+        mac: { nom: 'macOS', fichier: 'Fish-a-Monster-mac.dmg' },
+        linux: { nom: 'Linux', fichier: 'Fish-a-Monster-linux.AppImage' },
       };
       const ua = navigator.userAgent;
       const actuel = /Mac/i.test(ua) ? 'mac' : /Linux|X11/i.test(ua) && !/Android/i.test(ua) ? 'linux' : 'windows';

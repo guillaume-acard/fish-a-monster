@@ -2,11 +2,17 @@
 import './style.css';
 import * as THREE from 'three';
 import { Aquarium } from './aquarium';
-import { chargerVent, etatVent, majVent } from './vent';
+import { VENT, chargerVent, etatVent, majVent, suivreVent } from './vent';
+import { Autres } from './autres';
+import { Reseau, type EtatJoueur } from './reseau';
+import { Social, profilDe } from './social';
+import { Interieur } from './maison';
+import { Atelier } from './trophees';
 import { Sons } from './audio';
 import { Tailleur, capaciteSac, poidsPorte, sacDe } from './clothes';
 import { Flotte, REGLAGES_BATEAUX, type Bateau } from './boats';
-import { ESPECES, prixDe, tailleDe, tirerPoisson } from './fish';
+import { ESPECES, especeParId, formaterPoids, prixDe, tailleDe, tirerPoisson } from './fish';
+import { vignettePoisson } from './vignettes';
 import { longueurAffichee } from './fishmodel';
 import { Gouttes, PostTraitement, Rides, Sillage, Vagues, Traces } from './effects';
 import { Equipement } from './equipment';
@@ -21,6 +27,7 @@ import { Joueur, type StyleChapeau } from './player';
 import { statsCanne } from './rods';
 import {
   OPTIONS_DEFAUT,
+  completerPartie,
   ecrireOptions,
   ecrirePartie,
   lireOptions,
@@ -55,6 +62,8 @@ import {
   TAILLEUR,
   RESTAURANT,
   CHANTIER,
+  CONCOURS,
+  ATELIER,
   HAMAC,
   estMarchable,
   momentDeLaJournee,
@@ -68,9 +77,11 @@ import {
   type Remous,
 } from './world';
 
-type Mode = 'menu' | 'jeu' | 'pause' | 'boutique' | 'inventaire' | 'equipement' | 'tailleur' | 'restaurant' | 'chantier' | 'carte';
+type Mode = 'menu' | 'jeu' | 'pause' | 'boutique' | 'inventaire' | 'equipement' | 'tailleur' | 'restaurant' | 'chantier' | 'carte' | 'joueurs' | 'atelier';
 
 const INTERVALLE_SAUVEGARDE = 60; // secondes entre deux sauvegardes automatiques
+/** En multijoueur, la partie est confiée au serveur plus souvent (si la liaison tombe, on ne perd presque rien). */
+const INTERVALLE_SAUVEGARDE_RESEAU = 20;
 
 const canvas = el<HTMLCanvasElement>('jeu');
 const rendu = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -86,6 +97,7 @@ scene.add(camera); // la canne en vue à la première personne est attachée à 
 
 const monde = new Monde(scene);
 const joueur = new Joueur(scene);
+const interieur = new Interieur(scene);
 const passants = new Passants(scene);
 const crabes = new Crabes(scene);
 const voilier = new Voilier(scene);
@@ -131,6 +143,26 @@ const vendeurs = [
     0.15,
     0,
     { tete: creerChapeau('capitaine') },
+  ),
+  // L'organisateur des concours, dans son kiosque : polo rouge, béret, et le sifflet autour du cou.
+  new Vendeur(
+    scene,
+    CONCOURS,
+    { peau: 0xd9a066, haut: 0xc1121f, motif: 'uni', bas: 0xf1e9d2, cheveux: 0x2b1d0e, chaussures: 0xfdfdfd },
+    0,
+    0.15,
+    0,
+    { tete: creerChapeau('beret'), corps: assembler([boite(0xffd166, 0.012, 0.3, 0.012, 0.05, 1.34, 0.118, 0, 0, 0.35), boite(0xffd166, 0.012, 0.3, 0.012, -0.05, 1.34, 0.118, 0, 0, -0.35), boule(0xc9d1d9, 0.03, 0, 1.2, 0.135)]) },
+  ),
+  // L'artisan de l'atelier des trophées : tablier de cuir, lunettes et barbe blanche.
+  new Vendeur(
+    scene,
+    ATELIER,
+    { peau: 0xe8b98f, haut: 0x3d5a80, motif: 'carreaux', bas: 0x4a3424, cheveux: 0xe6e6e6, moustache: 0xe6e6e6, lunettes: true, chaussures: 0x33271c },
+    0,
+    0.15,
+    0,
+    { corps: assembler([boite(0x7a4f2a, 0.26, 0.3, 0.02, 0, 1.3, 0.125), boite(0x7a4f2a, 0.36, 0.5, 0.02, 0, 0.9, 0.14), boite(0x4a3424, 0.38, 0.04, 0.025, 0, 1.13, 0.142)]) },
   ),
 ];
 let chapeauPorte = '';
@@ -203,6 +235,9 @@ const peche = new Peche({
     void sauvegarder(true);
   },
   surEquipement: () => rafraichirAffichage(),
+  surCapture: (espece, poids, prix, nouveau, record) => {
+    if (enReseau) reseau.annoncerPrise(espece.id, poids, prix, nouveau, record);
+  },
   surFuite: (id, echelle, x, y, z, cap, loinX, loinZ) => aquarium.fuir(id, echelle, x, y, z, cap, loinX, loinZ),
   surFin: () => {
     // Retour à la vue à la troisième personne, canne rangée dans le dos.
@@ -296,6 +331,19 @@ function majBadges(silencieux: boolean): void {
 }
 let chronoBadges = 0;
 
+const atelier = new Atelier({
+  partie: () => partie!,
+  sons,
+  surChangement: () => {
+    rafraichirAffichage();
+    void sauvegarder(true);
+  },
+  surFermeture: () => {
+    mode = 'jeu';
+    entrees.verrouiller();
+  },
+});
+
 const tailleur = new Tailleur({
   partie: () => partie!,
   sons,
@@ -323,8 +371,227 @@ const equipement = new Equipement({
   },
 });
 
+// ---------- Multijoueur (réseau local) ----------
+
+/** Vrai tant qu'on joue une partie en réseau : la partie est alors gardée par le serveur, pas dans un emplacement. */
+let enReseau = false;
+/** Vrai quand c'est cet ordinateur qui héberge la partie (le serveur s'arrête quand on la quitte). */
+let hebergeur = false;
+const autres = new Autres(scene);
+
+const reseau = new Reseau({
+  arrivee: (j) => ui.toast(`${j.nom} rejoint la partie !`, 'succes', { icone: '👋' }),
+  depart: (j) => ui.toast(`${j.nom} a quitté la partie.`, '', { icone: '👋' }),
+  bancs: (etat, vent) => {
+    bancs.appliquer(etat);
+    suivreVent(vent);
+  },
+  evenementBanc: (e) => bancs.recevoir(e),
+  prise: (j, id, poids, nouveau, record) => {
+    // On n'annonce que les belles prises des autres : un poisson rare, ou un record.
+    const espece = especeParId(id);
+    if (!espece || (espece.rarete === 'commun' && !record)) return;
+    const quoi = record ? 'bat son record avec' : nouveau ? 'découvre' : 'a pris';
+    ui.toast(`${j.nom} ${quoi} un ${espece.nom.toLowerCase()} de ${formaterPoids(poids)} !`, '', { image: vignettePoisson(espece.id) });
+  },
+  gain: (gain) => {
+    if (!partie) return;
+    // De l'argent ou des poissons qui arrivent (échange conclu, concours gagné) ou qui reviennent (proposition refusée).
+    partie.argent = Math.max(0, partie.argent + gain.argent);
+    partie.inventaire.push(...gain.poissons);
+    rafraichirAffichage();
+    void sauvegarder(true);
+    if (gain.argent > 0) sons.piece();
+    if (gain.texte) ui.toast(gain.texte, gain.motif === 'echange' || gain.motif === 'concours' ? 'succes' : '', { icone: gain.motif === 'concours' || gain.motif === 'mise' ? '🏆' : '🤝' });
+  },
+  info: (texte, type, icone) => ui.toast(texte, type, icone ? { icone } : {}),
+  offre: (offre) => {
+    sons.badge();
+    ui.toast(`${offre.nom} te propose un échange ! Touche J pour lui répondre.`, 'succes', { icone: '🤝' });
+  },
+  concours: (avant, apres) => {
+    if (!apres || apres.etat === avant?.etat) return;
+    const inscrit = apres.classement.some((r) => r.cle === reseau.cle);
+    if (apres.etat === 'en-cours') {
+      sons.badge();
+      ui.toast(inscrit ? `Le concours commence : « ${apres.nomRegle} », ${apres.duree} minutes. À vos cannes !` : `Le concours « ${apres.nomRegle} » commence (tu n’y es pas inscrit).`, 'succes', { icone: '🏆' });
+    } else if (apres.etat === 'fini') {
+      const gagnants = apres.classement.filter((r) => apres.gagnants.includes(r.cle)).map((r) => r.nom);
+      ui.toast(gagnants.length ? `Concours terminé ! Victoire de ${gagnants.join(' et ')}. (Touche J pour voir le classement.)` : 'Concours terminé : personne n’a rien pris !', '', { icone: '🏆' });
+    }
+  },
+  arbitre: (moi) => {
+    bancs.replique = !moi;
+  },
+  changement: () => social.rafraichir(),
+  coupure: () => {
+    if (!enReseau) return;
+    // La liaison est tombée : ce que le serveur a reçu en dernier est gardé, on retourne au menu.
+    versMenu();
+    menus.montrerMulti('La liaison avec le serveur est coupée. Ton pêcheur est gardé tel qu’il était à sa dernière sauvegarde.', true);
+  },
+});
+
+const social = new Social({
+  partie: () => partie!,
+  reseau,
+  sons,
+  surChangement: () => {
+    rafraichirAffichage();
+    void sauvegarder(true);
+  },
+  surFermeture: () => {
+    mode = 'jeu';
+    entrees.verrouiller();
+  },
+});
+
+/**
+ * Entre dans une partie en réseau : on héberge (le serveur démarre dans l'application) ou l'on rejoint une adresse.
+ * Renvoie un message à montrer au joueur si cela échoue, sinon null.
+ */
+async function entrerEnReseau(adresse: string, nom: string, heberger: boolean): Promise<string | null> {
+  try {
+    if (!options.idJoueur) {
+      options.idJoueur = crypto.randomUUID();
+      await ecrireOptions(options);
+    }
+    let adresses: string[] = [];
+    if (heberger) {
+      const serveur = await window.natif!.heberger(`Île de ${nom}`);
+      adresses = serveur.adresses;
+      adresse = `127.0.0.1:${serveur.port}`;
+    }
+    const accueil = await reseau.connecter(adresse, options.idJoueur, nom);
+    reseau.adresses = adresses;
+    hebergeur = heberger;
+    enReseau = true;
+    // Mon pêcheur tel que le serveur le garde (ou un nouveau, la première fois) ; l'heure et le vent sont ceux du monde.
+    partie = (accueil.partie && completerPartie(accueil.partie)) || nouvellePartie(accueil.nom);
+    partie.heure = reseau.heure;
+    partie.jour = reseau.jour;
+    partie.vent = accueil.vent;
+    bancs.surEvenement = (e) => reseau.envoyerEvenementBanc(e);
+    bancs.replique = !reseau.estArbitre;
+    el('raccourci-joueurs').classList.remove('cache');
+    const pause = el('pause-multi');
+    pause.classList.remove('cache');
+    pause.textContent = `Partie en réseau « ${reseau.nomServeur} » : le monde continue de tourner pendant la pause.${adresses.length ? ` Adresse à donner à tes amis : ${adresses.join(' ou ')}` : ''}`;
+    lancerPartie();
+    void sauvegarder(true);
+    ui.toast(
+      heberger
+        ? `Ta partie est ouverte ! Tes amis la trouveront dans le menu Multijoueur${adresses.length ? `, ou avec l’adresse ${adresses[0]}` : ''}. Touche J : pêcheurs, échanges et concours.`
+        : `Te voilà sur « ${reseau.nomServeur} ». Touche J : pêcheurs, échanges et concours.`,
+      'succes',
+      { icone: '📡' },
+    );
+    return null;
+  } catch (err) {
+    reseau.fermer();
+    enReseau = false;
+    if (heberger) await window.natif?.arreterServeur();
+    // (Electron ajoute son propre préambule aux erreurs venues du processus principal.)
+    return (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
+  }
+}
+
+/** Quitte la partie en réseau (si l'on y est) : les autres disparaissent, les bancs redeviennent les nôtres. */
+function quitterReseau(): void {
+  if (!enReseau && !reseau.connecte) return;
+  enReseau = false;
+  reseau.fermer();
+  autres.vider();
+  bancs.detacher();
+  el('raccourci-joueurs').classList.add('cache');
+  el('pause-multi').classList.add('cache');
+  if (hebergeur) void window.natif?.arreterServeur();
+  hebergeur = false;
+}
+
+/** Ce que les autres doivent savoir de moi : où je suis, ce que je fais, mes bateaux, mon allure. */
+function monEtat(): EtatJoueur {
+  const p = partie!;
+  const stats = statsCanne(p);
+  const arrondi = (v: number) => Math.round(v * 100) / 100;
+  const enPeche = peche.actif;
+  const corps = joueur.perso.groupe.position;
+  const appat = enPeche ? peche.positionAppat : null;
+  return {
+    m: sieste ? 'sieste' : enPeche ? 'peche' : bateau && !transfert ? 'bateau' : 'pied',
+    // (En pêchant, on voit par les yeux du pêcheur et son personnage est caché : on donne là où il se tient.)
+    x: arrondi(enPeche ? joueur.x : corps.x),
+    y: arrondi(enPeche ? joueur.y : corps.y),
+    z: arrondi(enPeche ? joueur.z : corps.z),
+    a: arrondi(enPeche ? peche.lacet + Math.PI : joueur.angle),
+    canne: joueur.canneSortie,
+    bord: bateau ? bateau.modele.id : null,
+    appat: appat ? [arrondi(appat.x), arrondi(appat.z)] : null,
+    combat: peche.etat === 'combat',
+    bateaux: flotte.bateaux.map((b) => [b.modele.id, arrondi(b.x), arrondi(b.z), arrondi(b.angle), arrondi(b.vitesse), arrondi(b.phaseRame), arrondi(b.braquage)]),
+    allure: [p.chapeau, stats.canne.numero, stats.moulinet.taille, p.sonar === 'lunettes-pro' ? 'pro' : p.sonar === 'lunettes' ? 'simples' : 'aucune'],
+  };
+}
+
+let chronoEtat = 0;
+let chronoBancs = 0;
+let chronoLignes = 0;
+
+/** À chaque image d'une partie en réseau : l'heure du monde, ce qu'on envoie, et les autres pêcheurs. */
+function majReseau(dt: number): void {
+  const p = partie!;
+  // L'heure est celle du serveur ; entre deux de ses nouvelles, on la fait avancer au même rythme que lui.
+  const nuit = reseau.heure >= 20 || reseau.heure < 6;
+  reseau.heure += dt / (nuit ? 15 : 40);
+  if (reseau.heure >= 24) {
+    reseau.heure -= 24;
+    reseau.jour++;
+  }
+  p.heure = reseau.heure;
+  p.jour = reseau.jour;
+  chronoEtat -= dt;
+  if (chronoEtat <= 0) {
+    chronoEtat = 1 / 12;
+    reseau.envoyerEtat(monEtat());
+  }
+  // Si c'est moi qui calcule les bancs, je les envoie aux autres chaque seconde (avec le vent).
+  chronoBancs -= dt;
+  if (chronoBancs <= 0) {
+    chronoBancs = 1;
+    if (reseau.estArbitre) reseau.envoyerBancs(bancs.instantane(), etatVent());
+  }
+  chronoLignes -= dt;
+  if (chronoLignes <= 0) {
+    chronoLignes = 2.5;
+    bancs.rappelerLignes();
+  }
+  autres.maj(dt, temps, reseau.joueurs);
+}
+
+function ouvrirJoueurs(onglet?: 'pecheurs' | 'stats' | 'concours', auKiosque = false): void {
+  mode = 'joueurs';
+  ui.indice(null);
+  entrees.liberer();
+  entrees.relacher();
+  social.ouvrir(onglet, auKiosque);
+}
+
+/** Parler à l'organisateur des concours, à son kiosque. */
+function parlerALOrganisateur(): void {
+  if (enReseau) {
+    ouvrirJoueurs('concours', true);
+    return;
+  }
+  sons.refus();
+  ui.toast('🧑‍⚖️ « Un concours de pêche, ça se dispute à plusieurs ! Ouvre une partie en multijoueur (dans le menu principal), invite tes amis, et reviens me voir. »', '', { icone: '🏆' });
+}
+
 const menus = new Menus(
   {
+    peutHeberger: !!window.natif,
+    heberger: (nom) => entrerEnReseau('', nom, true),
+    rejoindre: (adresse, nom) => entrerEnReseau(adresse, nom, false),
+    chercher: async () => (await window.natif?.chercherServeurs()) ?? [],
     nouvelle: (n, nom) => {
       partie = nouvellePartie(nom);
       emplacement = n;
@@ -349,7 +616,8 @@ const menus = new Menus(
       });
     },
     menuPrincipal: () => void sauvegarder(true).then(versMenu),
-    quitter: () => void sauvegarder(true).then(quitter),
+    // (En réseau, on laisse un instant à la sauvegarde pour partir vers le serveur.)
+    quitter: () => void sauvegarder(true).then(() => setTimeout(quitter, enReseau ? 250 : 0)),
     optionsChangees: (o) => {
       sons.definirVolume(o.volume);
       sons.definirVolumeMusique(o.volumeMusique);
@@ -367,6 +635,8 @@ const menus = new Menus(
 
 function rafraichirAffichage(): void {
   if (!partie) return;
+  // La maison expose ce qu'on possède : trophées, cannes, moulinets, chapeaux.
+  interieur.maj(partie);
   const stats = statsCanne(partie);
   ui.argent(partie.argent);
   joueur.definirCanne(stats.canne.numero, stats.moulinet.taille);
@@ -448,6 +718,13 @@ async function sauvegarder(silencieux: boolean): Promise<boolean> {
   for (const b of flotte.bateaux) partie.positionsBateaux[b.modele.id] = { x: b.x, z: b.z, angle: b.angle };
   partie.aBord = aBord ? aBord.modele.id : null;
   partie.vent = etatVent();
+  if (enReseau) {
+    // En réseau, c'est le serveur qui garde la partie (et ce que les autres peuvent voir de mes statistiques).
+    partie.date = new Date().toISOString();
+    const envoyee = reseau.envoyerPartie(partie, profilDe(partie));
+    if (!silencieux && envoyee) ui.toast('Partie confiée au serveur ✔', 'succes');
+    return envoyee;
+  }
   try {
     await ecrirePartie(emplacement, partie);
     if (!silencieux) ui.toast('Partie sauvegardée ✔', 'succes');
@@ -465,7 +742,13 @@ function versMenu(): void {
     mode = 'menu';
     equipement.fermer();
   }
+  if (social.ouvert) {
+    mode = 'menu';
+    social.fermer();
+  }
+  quitterReseau();
   partie = null;
+  interieur.maj(null);
   sieste = null;
   transfert = null;
   el('sommeil').classList.remove('actif');
@@ -529,6 +812,14 @@ function ouvrirRestaurant(): void {
   entrees.liberer();
   entrees.relacher();
   restaurant.ouvrir();
+}
+
+function ouvrirAtelier(): void {
+  mode = 'atelier';
+  ui.indice(null);
+  entrees.liberer();
+  entrees.relacher();
+  atelier.ouvrir();
 }
 
 function ouvrirChantier(): void {
@@ -619,6 +910,8 @@ window.addEventListener('keydown', (e) => {
   else if (mode === 'tailleur') tailleur.fermer();
   else if (mode === 'restaurant') restaurant.fermer();
   else if (mode === 'chantier') chantier.fermer();
+  else if (mode === 'joueurs') social.fermer();
+  else if (mode === 'atelier') atelier.fermer();
   else menus.retour();
 });
 
@@ -635,6 +928,8 @@ window.addEventListener('contextmenu', (e) => {
   else if (mode === 'tailleur') tailleur.fermer();
   else if (mode === 'restaurant') restaurant.fermer();
   else if (mode === 'chantier') chantier.fermer();
+  else if (mode === 'joueurs') social.fermer();
+  else if (mode === 'atelier') atelier.fermer();
   else if (mode === 'menu') menus.retour();
 });
 
@@ -648,6 +943,7 @@ el('raccourcis').addEventListener('click', (e) => {
   const lequel = bouton.dataset.raccourci;
   if (lequel === 'carte') ouvrirCarte();
   else if (lequel === 'inventaire') ouvrirInventaire();
+  else if (lequel === 'joueurs' && enReseau && (!peche.actif || peche.peutChangerEquipement)) ouvrirJoueurs();
   else if (lequel === 'equipement' && (!peche.actif || peche.peutChangerEquipement)) ouvrirEquipement();
 });
 
@@ -787,10 +1083,15 @@ function majSieste(dt: number): void {
   if (!s.dormi && s.t > 2.2) {
     // Il fait noir : les heures passent d'un coup.
     s.dormi = true;
-    partie!.heure += HEURES_DE_SIESTE;
-    if (partie!.heure >= 24) {
-      partie!.heure -= 24;
-      partie!.jour++;
+    if (enReseau) {
+      // En réseau, le temps est celui de tout le monde : il ne saute que si tous les pêcheurs dorment.
+      reseau.demanderSieste();
+    } else {
+      partie!.heure += HEURES_DE_SIESTE;
+      if (partie!.heure >= 24) {
+        partie!.heure -= 24;
+        partie!.jour++;
+      }
     }
     el('sommeil').classList.remove('actif');
   }
@@ -799,7 +1100,8 @@ function majSieste(dt: number): void {
     joueur.placer(s.retour.x, s.retour.z, joueur.lacet);
     joueur.sortirCanne(false, true);
     const heure = partie!.heure;
-    ui.toast(`Quelle bonne sieste ! Tu as dormi ${HEURES_DE_SIESTE} heures : il est ${Math.floor(heure)} h ${String(Math.floor((heure % 1) * 60)).padStart(2, '0')}.`, 'succes', { icone: '💤' });
+    const horloge = `${Math.floor(heure)} h ${String(Math.floor((heure % 1) * 60)).padStart(2, '0')}`;
+    ui.toast(enReseau ? `Te voilà réveillé : il est ${horloge}.` : `Quelle bonne sieste ! Tu as dormi ${HEURES_DE_SIESTE} heures : il est ${horloge}.`, 'succes', { icone: '💤' });
     void sauvegarder(true);
   }
 }
@@ -852,6 +1154,10 @@ function interactions(): void {
     ouvrirCarte();
     return;
   }
+  if (enReseau && entrees.appuye('KeyJ')) {
+    ouvrirJoueurs();
+    return;
+  }
 
   if (bateau) {
     const sortie = bateau.pointDeDescente();
@@ -874,6 +1180,8 @@ function interactions(): void {
   const presTailleur = Math.hypot(joueur.x - TAILLEUR.x, joueur.z - TAILLEUR.z) < TAILLEUR.rayon + 3.5;
   const presRestaurant = Math.hypot(joueur.x - RESTAURANT.x, joueur.z - RESTAURANT.z) < RESTAURANT.rayon + 3.5;
   const presChantier = Math.hypot(joueur.x - CHANTIER.x, joueur.z - CHANTIER.z) < CHANTIER.rayon + 3;
+  const presAtelier = Math.hypot(joueur.x - ATELIER.x, joueur.z - ATELIER.z) < ATELIER.rayon + 3;
+  const presConcours = Math.hypot(joueur.x - CONCOURS.x, joueur.z - CONCOURS.z) < CONCOURS.rayon + 2.2;
   const village = etatVillage();
   // Devant la barrière du ponton, tant qu'elle est fermée.
   const devantBarriere = !village.ponton && Math.hypot(joueur.x - PONTON.x, joueur.z - PONTON.z1) < 3.2;
@@ -897,6 +1205,16 @@ function interactions(): void {
 
   if (entrees.clic && vendeurVise(vendeurs[3])) {
     parlerAuVendeurDeBateaux();
+    return;
+  }
+
+  if (entrees.clic && vendeurVise(vendeurs[4])) {
+    parlerALOrganisateur();
+    return;
+  }
+
+  if (entrees.clic && vendeurVise(vendeurs[5])) {
+    ouvrirAtelier();
     return;
   }
 
@@ -925,6 +1243,12 @@ function interactions(): void {
     } else {
       ui.indice(`La boutique de pêche est fermée : elle ouvrira quand tu auras attrapé 5 poissons (${avancement(partie!, BADGE_BOUTIQUE)})`);
     }
+  } else if (presAtelier) {
+    ui.indice('E ou clic sur l’artisan : faire d’un poisson un trophée pour ta maison');
+    if (entrees.appuye('KeyE')) ouvrirAtelier();
+  } else if (presConcours) {
+    ui.indice('E ou clic sur l’organisateur : les concours de pêche');
+    if (entrees.appuye('KeyE')) parlerALOrganisateur();
   } else if (amarre) {
     ui.indice(`E : monter dans le ${amarre.modele.nom.toLowerCase()} · Clic : pêcher`);
     if (entrees.appuye('KeyE')) {
@@ -952,15 +1276,18 @@ function majJeu(dt: number): void {
   p.temps += dt;
   // Le temps passe : une heure dure 40 secondes le jour, et la nuit passe plus vite (15 secondes par heure).
   const nuit = p.heure >= 20 || p.heure < 6;
-  p.heure += dt / (nuit ? 15 : 40);
-  if (p.heure >= 24) {
-    // Minuit : un nouveau jour commence.
-    p.heure -= 24;
-    p.jour++;
+  // (En réseau, l'heure est celle du serveur : voir majReseau.)
+  if (!enReseau) {
+    p.heure += dt / (nuit ? 15 : 40);
+    if (p.heure >= 24) {
+      // Minuit : un nouveau jour commence.
+      p.heure -= 24;
+      p.jour++;
+    }
   }
   sons.definirNuit(nuit);
   chronoSauvegarde += dt;
-  if (chronoSauvegarde > INTERVALLE_SAUVEGARDE && peche.etat !== 'combat') {
+  if (chronoSauvegarde > (enReseau ? INTERVALLE_SAUVEGARDE_RESEAU : INTERVALLE_SAUVEGARDE) && peche.etat !== 'combat') {
     chronoSauvegarde = 0;
     void sauvegarder(true);
   }
@@ -969,6 +1296,10 @@ function majJeu(dt: number): void {
     // Canne en main, avant de lancer, on peut encore changer de canne ou de leurre.
     if (peche.peutChangerEquipement && entrees.appuye('KeyR')) {
       ouvrirEquipement();
+      return;
+    }
+    if (enReseau && peche.peutChangerEquipement && entrees.appuye('KeyJ')) {
+      ouvrirJoueurs();
       return;
     }
     // À pied, on peut marcher canne en main (ZQSD), même pendant l'attente ou le combat.
@@ -1118,8 +1449,11 @@ function boucle(maintenant: number): void {
   const dt = Math.min(0.05, (maintenant - dernier) / 1000);
   dernier = maintenant;
 
-  if (mode !== 'pause') {
+  // En réseau, le monde ne s'arrête pas quand on ouvre le menu pause : les autres continuent de jouer.
+  const fige = mode === 'pause' && !enReseau;
+  if (!fige) {
     temps += dt;
+    if (enReseau && partie) majReseau(dt);
     // Le vent suit les heures du jeu (une sieste en fait passer six d'un coup) ; au menu, il vit sa vie doucement.
     {
       let heures = dt / 40;
@@ -1169,6 +1503,7 @@ function boucle(maintenant: number): void {
         bateaux: flotte.bateaux,
         remous: monde.remous,
         appat: peche.actif ? peche.positionAppat : null,
+        autres: enReseau ? autres.reperes() : [],
       };
       carte.maj(dt, vue);
       grandeCarte.maj(dt, vue);
@@ -1205,7 +1540,12 @@ function boucle(maintenant: number): void {
     if (entrees.appuye('KeyE')) chantier.fermer();
   } else if (mode === 'boutique') {
     if (entrees.appuye('KeyE')) boutique.fermer();
+  } else if (mode === 'joueurs') {
+    if (entrees.appuye('KeyJ')) social.fermer();
+  } else if (mode === 'atelier') {
+    if (entrees.appuye('KeyE')) atelier.fermer();
   }
+  social.maj();
 
   // L'heure du jeu : celle de la partie, ou 10 h du matin derrière le menu.
   const heure = partie && mode !== 'menu' ? partie.heure : 10;
@@ -1216,7 +1556,7 @@ function boucle(maintenant: number): void {
     ui.heure(`${partie ? `Jour ${partie.jour} · ` : ''}${moment.icone} ${Math.floor(heure)} h ${String(minutes).padStart(2, '0')} · ${moment.nom}`);
   }
   // Le ciel et les shaders suivent la caméra : on les met à jour une fois qu'elle est placée.
-  if (mode !== 'pause') monde.maj(dt, temps, camera);
+  if (!fige) monde.maj(dt, temps, camera);
   monde.majReflets(rendu);
   post.rendre();
   entrees.finImage();
@@ -1272,6 +1612,9 @@ Object.assign(window, {
     leurres: LEURRES,
     attirance,
     rafraichir: rafraichirAffichage,
+    vent: VENT,
+    reseau,
+    autres,
     sauvegarder: () => sauvegarder(false),
   },
 });

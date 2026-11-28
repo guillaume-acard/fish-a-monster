@@ -29,6 +29,8 @@ export interface Espece {
   mouvement?: number;
   /** Moment de la journée où ce poisson est le plus actif (et le plus nombreux). */
   moment?: Moment;
+  /** Quelques mots sur le vrai poisson, à lire dans la Collection une fois qu'on l'a attrapé. */
+  description?: string;
 }
 
 export type Moment = 'aube' | 'jour' | 'soir' | 'nuit';

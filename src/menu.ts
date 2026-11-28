@@ -1,6 +1,6 @@
 // Les menus : démarrage, emplacements de sauvegarde, options et pause.
 import { formaterArgent } from './fish';
-import { NB_EMPLACEMENTS, appliquerPleinEcran, lirePartie, supprimerPartie, type Options } from './save';
+import { NB_EMPLACEMENTS, appliquerPleinEcran, lirePartie, supprimerPartie, type Options, type ServeurTrouve } from './save';
 import { echapper, el } from './ui';
 
 export interface ActionsMenu {
@@ -12,14 +12,22 @@ export interface ActionsMenu {
   quitter(): void;
   optionsChangees(options: Options): void;
   son(): void;
+  /** Multijoueur : peut-on héberger une partie ici (il faut l'application, pas un navigateur) ? */
+  peutHeberger: boolean;
+  /** Multijoueur : ouvre une partie sur cet ordinateur, ou en rejoint une. Renvoie un message en cas d'échec, sinon null. */
+  heberger(nom: string): Promise<string | null>;
+  rejoindre(adresse: string, nom: string): Promise<string | null>;
+  /** Multijoueur : les parties ouvertes sur le réseau local. */
+  chercher(): Promise<ServeurTrouve[]>;
 }
 
-type Ecran = 'principal' | 'parties' | 'options' | 'pause';
+type Ecran = 'principal' | 'parties' | 'multi' | 'options' | 'pause';
 
 export class Menus {
   private ecrans: Record<Ecran, HTMLElement> = {
     principal: el('menu-principal'),
     parties: el('menu-parties'),
+    multi: el('menu-multi'),
     options: el('menu-options'),
     pause: el('menu-pause'),
   };
@@ -27,6 +35,11 @@ export class Menus {
   private modeParties: 'nouvelle' | 'charger' = 'nouvelle';
   private nomSaisi = '';
   private aConfirmer: string | null = null;
+  /** Multijoueur : les parties trouvées sur le réseau (null pendant la recherche), et ce qu'on dit au joueur. */
+  private serveurs: ServeurTrouve[] | null = null;
+  private messageMulti = '';
+  private erreurMulti = false;
+  private connexion = false;
   private volume = el<HTMLInputElement>('option-volume');
   private volumeMusique = el<HTMLInputElement>('option-volume-musique');
   private sensibilite = el<HTMLInputElement>('option-sensibilite');
@@ -87,8 +100,9 @@ export class Menus {
       this.montrer(this.retourOptions);
       return true;
     }
-    if (!this.ecrans.parties.classList.contains('cache')) {
-      this.montrer('principal');
+    if (!this.ecrans.parties.classList.contains('cache') || !this.ecrans.multi.classList.contains('cache')) {
+      // (Pendant qu'on se connecte, on attend la réponse.)
+      if (!this.connexion) this.montrer('principal');
       return true;
     }
     return false;
@@ -104,6 +118,29 @@ export class Menus {
         await this.rendreParties();
         this.montrer('parties');
         break;
+      case 'multi':
+        this.montrerMulti();
+        break;
+      case 'actualiser':
+        void this.chercherServeurs();
+        break;
+      case 'heberger':
+        await this.connecter(() => this.actions.heberger(this.nomMulti()), 'Ouverture de la partie…');
+        break;
+      case 'rejoindre-trouve': {
+        const serveur = this.serveurs?.[arg];
+        if (serveur) await this.connecter(() => this.actions.rejoindre(`${serveur.adresse}:${serveur.port}`, this.nomMulti()), `Connexion à « ${serveur.nom} »…`);
+        break;
+      }
+      case 'rejoindre-adresse': {
+        const adresse = this.options.adresseMulti.trim();
+        if (!adresse) {
+          this.dire('Écris d’abord l’adresse de l’ordinateur qui héberge la partie (par exemple 192.168.1.20).', true);
+          break;
+        }
+        await this.connecter(() => this.actions.rejoindre(adresse, this.nomMulti()), `Connexion à ${adresse}…`);
+        break;
+      }
       case 'options':
         this.retourOptions = this.ecrans.pause.classList.contains('cache') ? 'principal' : 'pause';
         this.montrer('options');
@@ -147,6 +184,90 @@ export class Menus {
         await this.rendreParties();
         break;
     }
+  }
+
+  // ---------- Multijoueur ----------
+
+  /** L'écran du multijoueur. `message` : ce qu'il faut dire en arrivant (par exemple que la liaison est tombée). */
+  montrerMulti(message = '', erreur = false): void {
+    this.messageMulti = message;
+    this.erreurMulti = erreur;
+    this.connexion = false;
+    this.rendreMulti();
+    this.montrer('multi');
+    void this.chercherServeurs();
+  }
+
+  private nomMulti(): string {
+    return this.options.nomMulti.trim() || 'Pêcheur';
+  }
+
+  private dire(message: string, erreur: boolean): void {
+    this.messageMulti = message;
+    this.erreurMulti = erreur;
+    this.rendreMulti();
+  }
+
+  private async chercherServeurs(): Promise<void> {
+    this.serveurs = null;
+    this.rendreMulti();
+    const trouves = await this.actions.chercher().catch(() => []);
+    // (La même partie répond parfois par plusieurs adresses : on n'en garde qu'une, de préférence pas la boucle locale.)
+    const uniques: ServeurTrouve[] = [];
+    for (const s of trouves.sort((a, b) => Number(a.adresse.startsWith('127.')) - Number(b.adresse.startsWith('127.')))) {
+      if (!uniques.some((u) => u.nom === s.nom && u.port === s.port)) uniques.push(s);
+    }
+    this.serveurs = uniques;
+    if (!this.ecrans.multi.classList.contains('cache') && !this.connexion) this.rendreMulti();
+  }
+
+  private async connecter(essai: () => Promise<string | null>, attente: string): Promise<void> {
+    if (this.connexion) return;
+    this.connexion = true;
+    this.actions.optionsChangees(this.options);
+    this.dire(attente, false);
+    const erreur = await essai();
+    this.connexion = false;
+    // (En cas de succès, le jeu a déjà caché les menus.)
+    if (erreur) this.dire(erreur, true);
+  }
+
+  private rendreMulti(): void {
+    const racine = this.ecrans.multi;
+    const bloque = this.connexion ? 'disabled' : '';
+    const trouves =
+      this.serveurs === null
+        ? '<div class="ligne"><div class="grandit detail">🔎 Recherche des parties sur le réseau…</div></div>'
+        : this.serveurs.length
+          ? this.serveurs
+              .map(
+                (s, i) => `<div class="ligne"><div class="grandit"><span class="nom">🏝️ ${echapper(s.nom)}</span>
+                  <div class="detail">${echapper(s.adresse)} · ${s.joueurs} pêcheur${s.joueurs > 1 ? 's' : ''} · version ${echapper(s.version)}</div></div>
+                  <button data-action="rejoindre-trouve" data-arg="${i}" ${bloque}>Rejoindre</button></div>`,
+              )
+              .join('')
+          : `<div class="ligne"><div class="grandit detail">Aucune partie trouvée${this.actions.peutHeberger ? '' : ' (la recherche automatique ne marche que dans l’application)'}. Tu peux aussi taper l’adresse ci-dessous.</div></div>`;
+    const heberger = this.actions.peutHeberger
+      ? `<div class="ligne"><div class="grandit"><span class="nom">📡 Héberger une partie</span>
+          <div class="detail">Ton ordinateur accueille les autres pêcheurs du réseau. Le monde et les pêcheurs sont gardés ici, d’une fois sur l’autre.</div></div>
+          <button data-action="heberger" ${bloque}>Héberger</button></div>`
+      : '';
+    racine.innerHTML = `
+      <h2>Multijoueur · réseau local</h2>
+      <label class="champ-nom">Ton nom de pêcheur : <input id="nom-multi" maxlength="20" placeholder="Pêcheur" value="${echapper(this.options.nomMulti)}" /></label>
+      <div class="emplacements">
+        ${heberger}
+        <h3>Parties ouvertes sur le réseau</h3>
+        ${trouves}
+        <div class="ligne"><div class="grandit champ-adresse">Adresse : <input id="adresse-multi" maxlength="60" placeholder="192.168.1.20" value="${echapper(this.options.adresseMulti)}" /></div>
+          <button data-action="rejoindre-adresse" ${bloque}>Rejoindre</button></div>
+      </div>
+      <p class="message ${this.erreurMulti ? 'erreur' : ''}">${echapper(this.messageMulti)}</p>
+      <div class="boutons"><button data-action="actualiser" ${bloque}>Actualiser</button><button data-action="retour" ${bloque}>Retour</button></div>`;
+    const nom = racine.querySelector<HTMLInputElement>('#nom-multi');
+    nom?.addEventListener('input', () => (this.options.nomMulti = nom.value));
+    const adresse = racine.querySelector<HTMLInputElement>('#adresse-multi');
+    adresse?.addEventListener('input', () => (this.options.adresseMulti = adresse.value));
   }
 
   private async rendreParties(): Promise<void> {

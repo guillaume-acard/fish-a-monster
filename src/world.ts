@@ -82,9 +82,15 @@ function profilPont(u: number): number {
 }
 
 /** La maison du joueur, sur la terre de l'ouest : une cabane sur pilotis, la porte tournée vers le pont (+x). */
-export const MAISON = { x: -131, z: -6, demiLargeur: 5, arriere: -4, avant: 5.5, dessus: 0.55 };
+export const MAISON = { x: -131, z: -6, demiLargeur: 6.5, arriere: -5.5, avant: 5.5, dessus: 0.55 };
 /** La pièce de la maison, dans son repère (x en travers, z vers la porte) : ses murs, et la demi-largeur de la porte. */
-const PIECE_MAISON = { demiLargeur: 4.5, arriere: -3.6, avant: 3.6, hauteur: 2.6, porte: 0.8 };
+export const PIECE_MAISON = { demiLargeur: 6, arriere: -5.1, avant: 3.6, hauteur: 2.8, porte: 0.8 };
+/** Le milieu des murs de côté (là où sont les fenêtres), dans le repère de la maison. */
+export const MILIEU_MAISON = (PIECE_MAISON.arriere + PIECE_MAISON.avant) / 2;
+/** Hauteur du plancher de la maison (dans le monde). */
+export function plancherMaison(): number {
+  return hauteurTerrain(MAISON.x, MAISON.z) + MAISON.dessus;
+}
 export const BOUTIQUE = { x: 20, z: 42, rayon: 4.8 };
 export const DEPART = { x: 0, z: 48 };
 /** Le hamac tendu entre deux palmiers (`cap` : la direction de l'un à l'autre) : on y fait la sieste. */
@@ -97,7 +103,47 @@ export const RESTAURANT = { x: 39.9, z: 22.9, rayon: 3.6, terrasse: -0.25 };
 /** La cabane du vendeur de bateaux, sur la plage juste à côté de l'entrée du ponton. */
 /** (`cap` : sa façade est tournée vers le chemin qui vient de la plage du départ, pas vers la mer.) */
 export const CHANTIER = { x: -25.5, z: 45.5, rayon: 2.4, cap: 1.35 };
-export const BATIMENTS = [BOUTIQUE, TAILLEUR, RESTAURANT, CHANTIER];
+/** Le kiosque des concours de pêche, à deux pas de la plage du départ (`cap` : sa façade regarde ceux qui arrivent). */
+export const CONCOURS = { x: -3, z: 45, rayon: 2.3, cap: 0.6 };
+/**
+ * L'atelier des trophées, sur la terre de l'ouest, au bord du chemin de la maison : on y fait naturaliser un
+ * poisson pour l'accrocher chez soi. (`cap` : sa façade regarde le chemin.)
+ */
+export const ATELIER = { x: -104, z: -13.5, rayon: 2.3, cap: 0 };
+export const BATIMENTS = [BOUTIQUE, TAILLEUR, RESTAURANT, CHANTIER, CONCOURS, ATELIER];
+
+/** Le chemin de terre, du pont à la porte de la maison : où il passe (z) à cette abscisse. Il serpente un peu. */
+const CHEMIN = { x1: -89.5, x2: -123.2, demiLargeur: 1.25 };
+function axeChemin(x: number): number {
+  const u = Math.min(1, Math.max(0, (CHEMIN.x1 - x) / (CHEMIN.x1 - CHEMIN.x2)));
+  // (Droit au départ du pont et devant le perron ; entre les deux, il fait deux légers virages.)
+  return PONT.z + 0.75 * Math.sin(u * Math.PI * 2) * Math.sin(u * Math.PI);
+}
+/**
+ * À quel point ce point du sol est sur le chemin de terre (0 = pas du tout, 1 = en plein milieu). Le chemin
+ * a une petite branche qui mène à l'atelier des trophées.
+ */
+export function surChemin(x: number, z: number): number {
+  const lisse = (a: number, b: number, v: number) => {
+    const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  let part = 0;
+  if (x < CHEMIN.x1 + 1.5 && x > CHEMIN.x2 - 1.5) {
+    const bouts = lisse(CHEMIN.x1 + 1.5, CHEMIN.x1 - 0.5, x) * lisse(CHEMIN.x2 - 1.5, CHEMIN.x2 + 0.5, x);
+    // (Ses bords ne sont pas tirés au cordeau.)
+    const largeur = CHEMIN.demiLargeur + 0.18 * Math.sin(x * 1.3) + 0.1 * Math.sin(x * 3.1 + 1);
+    part = (1 - lisse(largeur - 0.45, largeur + 0.55, Math.abs(z - axeChemin(x)))) * bouts;
+  }
+  // La branche de l'atelier : du chemin jusque devant son comptoir.
+  const zHaut = axeChemin(ATELIER.x);
+  const zBas = ATELIER.z + ATELIER.rayon + 0.4;
+  if (z < zHaut + 0.5 && z > zBas - 1) {
+    const bouts = lisse(zBas - 1, zBas, z);
+    part = Math.max(part, (1 - lisse(0.5, 1.4, Math.abs(x - ATELIER.x - 0.25 * Math.sin(z * 0.9)))) * bouts);
+  }
+  return part;
+}
 /** Ce qui est encore fermé dans le village (voir Monde.village). */
 export const VILLAGE = { pontonFerme: false };
 
@@ -193,7 +239,10 @@ function pointIle(lobe2: boolean | number, angle: number, d: number): { x: numbe
  * du chemin qui y mène et de l'arrivée du pont) ?
  */
 function libreSurLOuest(x: number, z: number, marge: number): boolean {
-  if (Math.abs(x - MAISON.x) < 6.5 + marge && Math.abs(z - MAISON.z) < 6 + marge) return false;
+  if (Math.abs(x - MAISON.x) < 6.5 + marge && Math.abs(z - MAISON.z) < 7.5 + marge) return false;
+  // L'atelier des trophées et le bout de chemin qui y mène.
+  if (Math.hypot(x - ATELIER.x, z - ATELIER.z) < ATELIER.rayon + 2 + marge) return false;
+  if (Math.abs(x - ATELIER.x) < 1.6 + marge && z > ATELIER.z && z < PONT.z) return false;
   // Le chemin : tout droit du pont à la porte.
   return !(Math.abs(z - PONT.z) < 2.2 + marge && x > MAISON.x && x < PONT.x2 + 12);
 }
@@ -308,6 +357,8 @@ export function estMarchable(x: number, z: number): boolean {
   if (Math.hypot(x - TAILLEUR.x, z - TAILLEUR.z) < TAILLEUR.rayon) return false;
   if (Math.hypot(x - RESTAURANT.x, z - RESTAURANT.z) < RESTAURANT.rayon) return false;
   if (Math.hypot(x - CHANTIER.x, z - CHANTIER.z) < CHANTIER.rayon) return false;
+  if (Math.hypot(x - CONCOURS.x, z - CONCOURS.z) < CONCOURS.rayon) return false;
+  if (Math.hypot(x - ATELIER.x, z - ATELIER.z) < ATELIER.rayon) return false;
   // Tant que la barrière du ponton est fermée, on ne va pas plus loin que son entrée.
   if (VILLAGE.pontonFerme && z > PONTON.z1 + 1 && Math.abs(x - PONTON.x) < PONTON.demiLargeur + 0.4 && z < PONTON.z2 + 1) return false;
   // Les îlots rocheux : de gros blocs partout, impossible d'y poser le pied.
@@ -524,6 +575,209 @@ export class Monde {
     this.scene.add(g);
   }
 
+  /**
+   * L'atelier des trophées : une cabane d'artisan vert sapin, au bord du chemin de la maison. Un beau poisson
+   * naturalisé sert d'enseigne sur le toit ; des planches à trophées et des pots de vernis garnissent l'intérieur.
+   */
+  private creerAtelier(): void {
+    const g = new THREE.Group();
+    const p: THREE.BufferGeometry[] = [];
+    const mur = 0xe9e2cf;
+    const vert = 0x2d6a4f;
+    const bois = 0x9c6644;
+    const boisFonce = 0x5e3d26;
+    // Un socle en planches (le sol penche), le plancher, trois murs et un comptoir ouvert sur l'avant.
+    p.push(boite(bois, 3.7, 0.9, 3.0, 0, -0.45, 0.15), boite(boisFonce, 2.9, 0.3, 1.9, 0, -0.15, 0));
+    p.push(boite(mur, 3.0, 2.9, 0.12, 0, 1.15, -1.0));
+    for (const s of [-1, 1]) p.push(boite(mur, 0.12, 2.9, 2.0, s * 1.44, 1.15, 0));
+    p.push(boite(mur, 3.0, 1.3, 0.12, 0, 0.35, 1.0), boite(vert, 3.0, 0.45, 0.12, 0, 2.38, 1.0));
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) p.push(boite(vert, 0.16, 3.0, 0.16, sx * 1.46, 1.15, sz * 1.0));
+    p.push(boite(bois, 3.3, 0.1, 0.65, 0, 1.05, 1.15));
+    // Le toit de bardeaux, en pente, et son bandeau.
+    p.push(boite(0x7a4a2b, 3.9, 0.14, 3.1, 0, 2.75, 0.15, 0.13, 0, 0), boite(0xf1e9d2, 3.92, 0.06, 0.5, 0, 2.61, 1.55, 0.13, 0, 0));
+    for (let i = 1; i < 6; i++) p.push(boite(0x5e3d26, 3.92, 0.03, 0.06, 0, 2.83 + (3 - i) * 0.068, 0.15 + (i - 3) * 0.5, 0.13, 0, 0));
+    // L'enseigne du toit : un grand poisson naturalisé sur sa planche, la queue relevée.
+    p.push(boite(boisFonce, 2.2, 0.08, 0.5, 0, 2.92, -0.15), boule(0x3a86ff, 0.36, -0.1, 3.36, -0.15, 2.3, 1, 0.5), boule(0xdfe7ee, 0.3, -0.1, 3.28, -0.15, 2.2, 0.8, 0.45));
+    p.push(boite(0x2f6fd0, 0.5, 0.62, 0.06, 0.92, 3.4, -0.15, 0, 0, 0.5), boite(0x2f6fd0, 0.34, 0.3, 0.05, -0.2, 3.72, -0.15, 0, 0, -0.35), boule(0x14213d, 0.045, -0.72, 3.42, 0.02));
+    for (const sx of [-0.7, 0.5]) p.push(boite(boisFonce, 0.07, 0.3, 0.07, sx, 3.05, -0.15));
+    // Au mur du fond : des planches à trophées qui attendent leur poisson, et une étagère de pots de vernis.
+    for (const [x, y] of [[-0.85, 1.9], [-0.1, 1.55], [-0.85, 1.25]] as const) p.push(boule(0x7a4f2a, 0.3, x, y, -0.92, 1, 0.55, 0.08));
+    p.push(boule(0xe9c46a, 0.16, -0.85, 1.9, -0.87, 1.6, 0.6, 0.4));
+    p.push(boite(bois, 1.1, 0.05, 0.28, 0.75, 1.5, -0.83));
+    [0xc1121f, 0xffc300, 0x2a9d8f, 0xf1e9d2].forEach((c, i) => p.push(cylindre(c, 0.08, 0.18, 0.36 + i * 0.26, 1.62, -0.83)));
+    // Sur le comptoir : un maillet, un pinceau dans son pot, et un petit poisson en cours de montage.
+    p.push(boite(boisFonce, 0.1, 0.1, 0.24, -0.9, 1.15, 1.2, 0, 0.4, 0), cylindre(bois, 0.018, 0.3, -0.78, 1.13, 1.28, 0, 0.4, Math.PI / 2));
+    p.push(cylindre(0xc9d1d9, 0.06, 0.12, 0.95, 1.16, 1.25), cylindre(bois, 0.012, 0.22, 0.97, 1.3, 1.25, 0, 0, 0.25));
+    p.push(boule(0x7a4f2a, 0.2, 0.1, 1.12, 1.22, 1, 0.12, 0.6), boule(0xf4a261, 0.12, 0.1, 1.17, 1.22, 1.5, 0.45, 0.6));
+    g.add(assembler(p));
+
+    // Enseigne.
+    const toile = document.createElement('canvas');
+    toile.width = 512;
+    toile.height = 96;
+    const c = toile.getContext('2d')!;
+    c.fillStyle = '#2d6a4f';
+    c.fillRect(0, 0, 512, 96);
+    c.fillStyle = '#f1e9d2';
+    c.font = 'bold 58px "Trebuchet MS", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('🐟 TROPHÉES', 256, 52);
+    const texture = new THREE.CanvasTexture(toile);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const enseigne = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.43), new THREE.MeshStandardMaterial({ map: texture }));
+    enseigne.position.set(0, 2.38, 1.07);
+    g.add(enseigne);
+
+    const lampeInterieure = new THREE.PointLight(0xffe2b0, 3, 5, 1.4);
+    lampeInterieure.position.set(0, 2.2, 0.1);
+    const lumiere = new THREE.PointLight(0xffc56b, 0, 10, 1.6);
+    lumiere.position.set(0, 2.2, 1.8);
+    g.add(lampeInterieure, lumiere);
+    this.lampes.push(lumiere);
+
+    g.position.set(ATELIER.x, hauteurTerrain(ATELIER.x, ATELIER.z), ATELIER.z);
+    g.rotation.y = ATELIER.cap;
+    this.scene.add(g);
+  }
+
+  /**
+   * Le chemin de terre, du pont à la maison. La terre battue est peinte dans le sol (voir creerTerrain) ; ici, ce
+   * qui le borde : des cailloux de part et d'autre, quelques touffes d'herbe, et un poteau indicateur au pied du pont.
+   */
+  private creerChemin(): void {
+    const h = generateur(5150);
+    const p: THREE.BufferGeometry[] = [];
+    const gris = [0x9a9d9f, 0x85888b, 0xb1b3b2, 0x767a7d];
+    for (let x = CHEMIN.x1 - 1; x > CHEMIN.x2 + 0.5; x -= 0.55 + h() * 0.9) {
+      for (const s of [-1, 1]) {
+        if (h() < 0.3) continue;
+        const z = axeChemin(x) + s * (CHEMIN.demiLargeur + 0.35 + h() * 0.35);
+        // (Pas de cailloux en travers de la branche de l'atelier.)
+        if (s < 0 && Math.abs(x - ATELIER.x) < 1.5) continue;
+        const taille = 0.07 + h() * 0.11;
+        p.push(boule(gris[Math.floor(h() * 4)], taille, x, hauteurTerrain(x, z) + taille * 0.25, z, 1 + h() * 0.5, 0.6 + h() * 0.25, 1 + h() * 0.4));
+        // De temps en temps, une touffe d'herbe pousse au bord.
+        if (h() < 0.22) {
+          const zh = z + s * 0.25;
+          for (let i = 0; i < 4; i++) {
+            p.push(piece(new THREE.ConeGeometry(0.03, 0.2 + h() * 0.16, 4), 0x4f9a3d, x + (h() - 0.5) * 0.2, hauteurTerrain(x, zh) + 0.1, zh + (h() - 0.5) * 0.2, (h() - 0.5) * 0.5, 0, (h() - 0.5) * 0.5));
+          }
+        }
+      }
+    }
+    // Le poteau indicateur, à la sortie du pont : une flèche vers la maison, une autre vers l'atelier.
+    const px = CHEMIN.x1 - 1.2;
+    const pz = PONT.z - 2.1;
+    const sol = hauteurTerrain(px, pz);
+    p.push(cylindre(0x6d4a28, 0.06, 2.1, px, sol + 1.05, pz), boule(0x5a3c20, 0.075, px, sol + 2.12, pz, 1, 0.6, 1));
+    this.scene.add(assembler(p));
+    OBSTACLES.push({ x: px, z: pz, rayon: 0.12, haut: Infinity });
+    const fleche = (icone: string, texte: string, y: number, couleur: string) => {
+      const toile = document.createElement('canvas');
+      toile.width = 384;
+      toile.height = 96;
+      const c = toile.getContext('2d')!;
+      // Une planche taillée en pointe vers la gauche (vers l'ouest, quand on arrive du pont).
+      c.fillStyle = couleur;
+      c.beginPath();
+      c.moveTo(0, 48);
+      c.lineTo(46, 4);
+      c.lineTo(380, 4);
+      c.lineTo(380, 92);
+      c.lineTo(46, 92);
+      c.closePath();
+      c.fill();
+      c.fillStyle = '#fff8e6';
+      c.font = 'bold 46px "Trebuchet MS", sans-serif';
+      c.textAlign = 'left';
+      c.textBaseline = 'middle';
+      // (L'image d'abord, le mot ensuite : écrits d'un seul trait, ils se chevauchaient.)
+      c.fillText(icone, 52, 52);
+      c.fillText(texte, 122, 52);
+      const texture = new THREE.CanvasTexture(toile);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      const planche = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.3), new THREE.MeshStandardMaterial({ map: texture, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }));
+      // (On la lit en arrivant du pont : elle regarde vers l'est, et sa pointe désigne l'ouest.)
+      planche.position.set(px - 0.07, sol + y, pz);
+      planche.rotation.y = Math.PI / 2;
+      this.scene.add(planche);
+    };
+    fleche('🏠', 'Maison', 1.85, '#8a5a33');
+    fleche('🐟', 'Trophées', 1.48, '#2d6a4f');
+  }
+
+  /**
+   * Le kiosque des concours de pêche : un stand de fête au toit rayé rouge et or, une coupe sur le toit, des
+   * médailles au mur et des fanions. L'organisateur y attend les pêcheurs (en multijoueur, il lance les concours).
+   */
+  private creerConcours(): void {
+    const g = new THREE.Group();
+    const p: THREE.BufferGeometry[] = [];
+    const mur = 0xfff3d6;
+    const rouge = 0xc1121f;
+    const or = 0xffc300;
+    const bois = 0x9c6644;
+    const boisFonce = 0x5e3d26;
+    // Un socle en planches (le sable penche), le plancher, trois murs et un comptoir ouvert sur l'avant.
+    p.push(boite(bois, 3.7, 0.7, 3.0, 0, -0.35, 0.15), boite(boisFonce, 2.9, 0.3, 1.9, 0, -0.15, 0));
+    p.push(boite(mur, 3.0, 2.9, 0.12, 0, 1.15, -1.0));
+    for (const s of [-1, 1]) p.push(boite(mur, 0.12, 2.9, 2.0, s * 1.44, 1.15, 0));
+    p.push(boite(mur, 3.0, 1.3, 0.12, 0, 0.35, 1.0), boite(rouge, 3.0, 0.45, 0.12, 0, 2.38, 1.0));
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) p.push(boite(rouge, 0.16, 3.0, 0.16, sx * 1.46, 1.15, sz * 1.0));
+    p.push(boite(bois, 3.3, 0.1, 0.65, 0, 1.05, 1.15));
+    // Le toit en pente, rayé rouge et or comme un chapiteau, et son bandeau.
+    const bande = 3.9 / 8;
+    for (let i = 0; i < 8; i++) p.push(boite(i % 2 ? or : rouge, bande, 0.14, 3.1, -1.95 + (i + 0.5) * bande, 2.75, 0.15, 0.13, 0, 0));
+    p.push(boite(0xffffff, 3.92, 0.06, 0.5, 0, 2.61, 1.55, 0.13, 0, 0));
+    // Sur le toit : la grande coupe du vainqueur, avec ses deux anses.
+    p.push(cylindre(boisFonce, 0.24, 0.12, 0, 2.95, -0.1), cylindre(or, 0.05, 0.26, 0, 3.14, -0.1), boule(or, 0.3, 0, 3.52, -0.1, 1, 1.1, 1));
+    for (const s of [-1, 1]) p.push(piece(new THREE.TorusGeometry(0.13, 0.03, 6, 12), or, s * 0.33, 3.55, -0.1));
+    // Au mur du fond : les trois médailles (or, argent, bronze) et un beau poisson naturalisé sur sa planche.
+    [or, 0xc9d1d9, 0xb5651d].forEach((c, i) => {
+      p.push(boite(i === 0 ? rouge : 0x1d4e89, 0.07, 0.3, 0.02, -1.05 + i * 0.32, 2.0, -0.92), cylindre(c, 0.11, 0.03, -1.05 + i * 0.32, 1.8, -0.91, Math.PI / 2, 0, 0));
+    });
+    p.push(boite(bois, 1.25, 0.5, 0.04, 0.6, 1.75, -0.92), boule(0x3a86ff, 0.2, 0.55, 1.75, -0.86, 2.3, 0.85, 0.4), boule(0x3a86ff, 0.14, 1.08, 1.75, -0.86, 0.5, 1.2, 0.3));
+    // Des fanions de toutes les couleurs sous le bandeau.
+    [0xffd166, 0x3a86ff, 0xe63946, 0x2a9d8f, 0xff70a6, 0xffd166, 0x3a86ff, 0xe63946].forEach((c, i) => {
+      p.push(boite(c, 0.17, 0.17, 0.02, -1.26 + i * 0.36, 2.08, 1.08, 0, 0, Math.PI / 4));
+    });
+    // Sur le comptoir : le registre des inscriptions, une petite coupe et un chronomètre.
+    p.push(boite(0xfdfdfd, 0.34, 0.02, 0.24, -0.75, 1.11, 1.2, 0, -0.2, 0));
+    p.push(cylindre(boisFonce, 0.07, 0.04, 0.85, 1.12, 1.22), cylindre(or, 0.02, 0.09, 0.85, 1.18, 1.22), boule(or, 0.09, 0.85, 1.29, 1.22, 1, 1.1, 1));
+    p.push(cylindre(0xc9d1d9, 0.08, 0.03, 0.3, 1.115, 1.25), cylindre(0xffffff, 0.065, 0.032, 0.3, 1.117, 1.25));
+    g.add(assembler(p));
+
+    // Enseigne.
+    const toile = document.createElement('canvas');
+    toile.width = 512;
+    toile.height = 96;
+    const c = toile.getContext('2d')!;
+    c.fillStyle = '#c1121f';
+    c.fillRect(0, 0, 512, 96);
+    c.fillStyle = '#ffe9a8';
+    c.font = 'bold 58px "Trebuchet MS", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('🏆 CONCOURS', 256, 52);
+    const texture = new THREE.CanvasTexture(toile);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const enseigne = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.43), new THREE.MeshStandardMaterial({ map: texture }));
+    enseigne.position.set(0, 2.38, 1.07);
+    g.add(enseigne);
+
+    const lampeInterieure = new THREE.PointLight(0xffe2b0, 3, 5, 1.4);
+    lampeInterieure.position.set(0, 2.2, 0.1);
+    const lumiere = new THREE.PointLight(0xffc56b, 0, 10, 1.6);
+    lumiere.position.set(0, 2.2, 1.8);
+    g.add(lampeInterieure, lumiere);
+    this.lampes.push(lumiere);
+
+    g.position.set(CONCOURS.x, hauteurTerrain(CONCOURS.x, CONCOURS.z), CONCOURS.z);
+    g.rotation.y = CONCOURS.cap;
+    this.scene.add(g);
+  }
+
   private modelesPalmiers: { tronc: THREE.BufferGeometry; palmes: THREE.BufferGeometry; sommet: THREE.Vector3 }[] = [];
   private matPalmes: THREE.Material | null = null;
   private hasard = generateur(1234);
@@ -541,6 +795,9 @@ export class Monde {
     this.creerTailleur();
     this.creerRestaurant();
     this.creerChantier();
+    this.creerConcours();
+    this.creerAtelier();
+    this.creerChemin();
     for (const ponton of PONTONS) this.creerPonton(ponton);
     this.creerPont();
     this.creerMaison();
@@ -1304,6 +1561,9 @@ export class Monde {
     const rocheClaire = new THREE.Color(0xa3a6aa);
     const rocheSombre = new THREE.Color(0x6a6d72);
     const roche = new THREE.Color();
+    const terreClaire = new THREE.Color(0xb98f5f);
+    const terreSombre = new THREE.Color(0x8a6238);
+    const terre = new THREE.Color();
     const c = new THREE.Color();
     /** Un rectangle de sol (centre, largeur, longueur, découpage), modelé et peint d'après la forme de l'île. */
     const parcelle = (cx: number, cz: number, lx: number, lz: number, nx: number, nz: number) => {
@@ -1324,6 +1584,12 @@ export class Monde {
       else if (d < 55) c.copy(sable);
       else if (d < 60) c.copy(sable).lerp(sableMouille, (d - 55) / 5);
       else c.copy(sableMouille).lerp(fondMarin, Math.min(1, (d - 60) / 20)); // se fond dans le fond de la mer
+      // Le chemin de terre battue, du pont à la maison : plus clair au milieu, là où l'on marche le plus.
+      const chemin = surChemin(x, z);
+      if (chemin > 0) {
+        terre.copy(terreSombre).lerp(terreClaire, chemin * (0.55 + 0.45 * Math.sin(x * 2.3 + z * 1.7) * Math.sin(z * 2.9 - x * 0.6)));
+        c.lerp(terre, Math.min(1, chemin * 1.15));
+      }
       // Le piton : l'herbe laisse la place à la pierre, plus claire sur les arêtes, avec des veines sombres.
       const piton = surPiton(x, z);
       if (piton > 0.04) {
@@ -1893,8 +2159,8 @@ export class Monde {
       const x = -MAISON.demiLargeur + (i + 0.5) * (MAISON.demiLargeur / 10);
       p.push(boite([bois, 0xa87545, 0x946638][i % 3], MAISON.demiLargeur / 10 - 0.03, 0.05, profondeur, x, -0.025, milieu));
     }
-    for (const lx of [-4.6, 0, 4.6]) {
-      for (const lz of [-3.6, 0.8, 5.1]) {
+    for (const lx of [-MAISON.demiLargeur + 0.4, -2.1, 2.1, MAISON.demiLargeur - 0.4]) {
+      for (const lz of [MAISON.arriere + 0.4, -1.7, 2, MAISON.avant - 0.4]) {
         const sol = hauteurTerrain(monde(lx, lz).x, monde(lx, lz).z) - base;
         p.push(cylindre(boisSombre, 0.13, -sol + 0.5, lx, (sol - 0.5 - 0.1) / 2, lz));
       }
@@ -1914,10 +2180,10 @@ export class Monde {
     }
     for (const s of [-1, 1]) {
       p.push(boite(boisSombre, 0.1, 2.15, 0.2, s * (M.porte + 0.05), 1.075, M.avant));
-      p.push(boite(0x2a9d8f, 0.07, 1.04, 0.62, s * (M.demiLargeur + 0.04), 1.5, -1.15));
-      p.push(boite(0x2a9d8f, 0.07, 1.04, 0.62, s * (M.demiLargeur + 0.04), 1.5, 1.15));
-      p.push(boite(boisSombre, 0.2, 0.07, 1.75, s * M.demiLargeur, 0.98, 0));
-      p.push(boite(0x2a9d8f, 0.62, 1.04, 0.07, s * 2.95, 1.5, M.avant + 0.04));
+      p.push(boite(0x2a9d8f, 0.07, 1.04, 0.62, s * (M.demiLargeur + 0.04), 1.5, MILIEU_MAISON - 1.15));
+      p.push(boite(0x2a9d8f, 0.07, 1.04, 0.62, s * (M.demiLargeur + 0.04), 1.5, MILIEU_MAISON + 1.15));
+      p.push(boite(boisSombre, 0.2, 0.07, 1.75, s * M.demiLargeur, 0.98, MILIEU_MAISON));
+      p.push(boite(0x2a9d8f, 0.62, 1.04, 0.07, s * 3.6, 1.5, M.avant + 0.04));
     }
     p.push(boite(boisSombre, M.porte * 2 + 0.3, 0.12, 0.2, 0, 2.2, M.avant));
     // Une lanterne au-dessus de la porte, et un paillasson.
@@ -1945,10 +2211,10 @@ export class Monde {
     mur(-L, M.arriere, L, M.arriere);
     for (const s of [-1, 1]) {
       // Chaque côté a une fenêtre : le mur est fait de quatre morceaux autour d'elle.
-      mur(s * L, M.arriere, s * L, -0.8);
-      mur(s * L, 0.8, s * L, M.avant);
-      mur(s * L, -0.8, s * L, 0.8, 0, 1.0);
-      mur(s * L, -0.8, s * L, 0.8, 2.0, M.hauteur);
+      mur(s * L, M.arriere, s * L, MILIEU_MAISON - 0.8);
+      mur(s * L, MILIEU_MAISON + 0.8, s * L, M.avant);
+      mur(s * L, MILIEU_MAISON - 0.8, s * L, MILIEU_MAISON + 0.8, 0, 1.0);
+      mur(s * L, MILIEU_MAISON - 0.8, s * L, MILIEU_MAISON + 0.8, 2.0, M.hauteur);
       // La façade, de part et d'autre de la porte.
       mur(s * M.porte, M.avant, s * L, M.avant);
     }
@@ -1965,7 +2231,7 @@ export class Monde {
     const bordAvant = MAISON.avant + 0.5;
     const faite = (bordArriere + bordAvant) / 2;
     const demi = (bordAvant - bordArriere) / 2;
-    const montee = 2.1;
+    const montee = 2.4;
     const rampant = Math.hypot(demi, montee);
     const angle = Math.atan2(montee, demi);
     const tuile = 0xc8553d;
@@ -2135,6 +2401,7 @@ export class Monde {
       cogner(BOUTIQUE.x, BOUTIQUE.z, BOUTIQUE.rayon + b.rayon, false);
       cogner(TAILLEUR.x, TAILLEUR.z, TAILLEUR.rayon + b.rayon, false);
       cogner(RESTAURANT.x, RESTAURANT.z, RESTAURANT.rayon + b.rayon, false);
+      cogner(CONCOURS.x, CONCOURS.z, CONCOURS.rayon + b.rayon, false);
       cogner(0, 0, RAYON_RIVAGE + 14, true);
 
       b.maillage.position.set(b.x, b.y, b.z);
@@ -2596,10 +2863,15 @@ export class Monde {
     const bout = longueur - 0.6;
     for (const s of [-1, 1]) {
       const px = s * (demiLargeur - 0.15);
-      const fer = 0x2f3136;
-      // Le mât : un pied évasé, une bague à mi-hauteur, une pomme au sommet, et une potence soutenue par une jambe de force.
-      p.push(cylindre(0x3b3b3b, 0.05, 2.4, px, y + 1.2, bout), boite(0x3b3b3b, 0.52, 0.05, 0.05, px - s * 0.21, y + 2.4, bout));
-      p.push(piece(new THREE.CylinderGeometry(0.06, 0.11, 0.2, 12), fer, px, y + 0.1, bout), cylindre(fer, 0.065, 0.05, px, y + 1.1, bout));
+      // De la fonte peinte en vert bouteille, comme les vieux réverbères de port. (Une couleur franche : le gris
+      // sombre d'avant était pris pour de la pierre par le shader des matières, d'où son grain de rocher.)
+      const fer = 0x1f5f4d;
+      const ferClair = 0x2b7560;
+      // Le mât, qui s'affine vers le haut : un socle à deux étages, un pied évasé, deux bagues, une pomme au sommet,
+      // et une potence soutenue par une jambe de force.
+      p.push(piece(new THREE.CylinderGeometry(0.036, 0.052, 2.4, 14), fer, px, y + 1.2, bout), boite(fer, 0.52, 0.045, 0.045, px - s * 0.21, y + 2.4, bout));
+      p.push(cylindre(fer, 0.13, 0.04, px, y + 0.02, bout), piece(new THREE.CylinderGeometry(0.06, 0.11, 0.2, 14), fer, px, y + 0.13, bout));
+      p.push(cylindre(ferClair, 0.066, 0.045, px, y + 0.26, bout), cylindre(ferClair, 0.056, 0.045, px, y + 1.1, bout));
       p.push(boule(fer, 0.065, px, y + 2.46, bout), boite(fer, 0.36, 0.032, 0.032, px - s * 0.125, y + 2.275, bout, 0, 0, -s * Math.PI / 4));
       // La lanterne pend au bout de la potence : un crochet, un chapeau pointu, une cage de quatre montants
       // autour du verre, un fond et sa petite pointe.

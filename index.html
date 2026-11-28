@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws:"
     />
-    <title>Fisher Monster</title>
+    <title>Fish a Monster</title>
     <!-- Écran de chargement : ses styles sont ici, car la feuille de style du jeu n'arrive qu'avec le jeu. -->
     <style>
       html,
@@ -38,11 +38,11 @@
       }
       #chargement h1 {
         margin: 0;
-        font-size: clamp(40px, 8vw, 84px);
-        text-shadow: 0 4px 0 rgba(0, 0, 0, 0.25);
+        line-height: 0;
       }
-      #chargement h1 span {
-        color: #ffd166;
+      #chargement h1 img {
+        width: clamp(260px, 38vw, 520px);
+        filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.35));
       }
       #chargement p {
         margin: 0;
@@ -104,7 +104,7 @@
   </head>
   <body>
     <div id="chargement">
-      <h1>Fisher <span>Monster</span></h1>
+      <h1><img src="./logo.webp" alt="Fish a Monster" /></h1>
       <p>Chargement…</p>
       <div class="nage"><img src="./poissons/bar.webp" alt="" /></div>
       <div class="bulle" style="left: 12%; animation-delay: -1s"></div>
@@ -126,11 +126,13 @@
         <div class="raccourci" data-raccourci="equipement" title="Équipement (R)">🎣<kbd>R</kbd></div>
         <div class="raccourci" data-raccourci="carte" title="Carte de l'île (M)">🗺️<kbd>M</kbd></div>
         <div class="raccourci" data-raccourci="inventaire" title="Inventaire, collection et badges (I)">🎒<kbd>I</kbd></div>
+        <div class="raccourci cache" id="raccourci-joueurs" data-raccourci="joueurs" title="Pêcheurs, échanges et concours (J)">👥<kbd>J</kbd></div>
       </div>
       <div id="equipement-hud"></div>
       <div id="seau"></div>
       <div id="carte"><canvas id="carte-toile"></canvas><div id="carte-sonar"></div></div>
       <div id="viseur"></div>
+      <div id="concours-hud" class="cache"></div>
       <div id="alerte" class="cache"></div>
       <div id="toasts"></div>
       <div id="indice" class="cache"></div>
@@ -214,21 +216,25 @@
     <div id="restaurant" class="panneau large cache"></div>
     <div id="chantier" class="panneau large cache"></div>
     <div id="grande-carte" class="panneau large cache"></div>
+    <div id="joueurs" class="panneau large cache"></div>
+    <div id="atelier" class="panneau large cache"></div>
 
     <div id="sommeil"><span>💤</span></div>
 
     <!-- Menus -->
     <div id="menu-principal" class="ecran">
-      <h1 class="titre">Fisher <span>Monster</span></h1>
+      <h1 class="titre"><img src="./logo.webp" alt="Fish a Monster" /></h1>
       <p class="sous-titre">Du petit gobie… jusqu'au mégalodon !</p>
       <div class="boutons">
         <button data-action="nouvelle">Nouvelle partie</button>
         <button data-action="charger">Charger une partie</button>
+        <button data-action="multi">Multijoueur</button>
         <button data-action="options">Options</button>
         <button data-action="quitter">Quitter</button>
       </div>
     </div>
     <div id="menu-parties" class="ecran sombre cache"></div>
+    <div id="menu-multi" class="ecran sombre cache"></div>
     <div id="menu-options" class="ecran sombre cache">
       <h2>Options</h2>
       <div class="options">
@@ -248,8 +254,9 @@
         <button data-action="menu">Menu principal</button>
         <button data-action="quitter">Quitter</button>
       </div>
+      <p id="pause-multi" class="aide cache"></p>
       <p class="aide">
-        ZQSD ou flèches : se déplacer · Maj : courir · Espace : sauter (et ramener la ligne en pêchant) · Souris : regarder · E : agir / pêcher · I : inventaire · M : carte de l'île · R : équipement (canne et leurre) · F11 :
+        ZQSD ou flèches : se déplacer · Maj : courir · Espace : sauter (et ramener la ligne en pêchant) · Souris : regarder · E : agir / pêcher · I : inventaire · M : carte de l'île · R : équipement (canne et leurre) · J : pêcheurs, échanges et concours (en multijoueur) · F11 :
         plein écran
       </p>
     </div>

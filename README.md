@@ -1,4 +1,4 @@
-# Fisher Monster
+# Fish a Monster
 
 Jeu de pêche en 3D (Three.js + TypeScript + Vite), jouable dans le navigateur ou en application de bureau (Electron).
 

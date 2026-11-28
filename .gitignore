@@ -26,3 +26,6 @@ desktop.ini
 # Claude Code local settings
 .claude/settings.local.json
 _site/
+
+# Monde d'un serveur multijoueur lancé à la main (npm run serveur)
+monde-multijoueur/

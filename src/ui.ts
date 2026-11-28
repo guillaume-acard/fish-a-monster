@@ -107,6 +107,7 @@ function rendreCollection(partie: Partie): string {
             suivant ? `encore ${suivant - fiche.n} pour le niveau ${niveau + 1}` : 'maîtrise complète !'
           }</div>
         </div></div>
+        ${e.description ? `<p class="co-description">${echapper(e.description)}</p>` : ''}
         <div class="co-infos">
           ${ligne('📍', 'Où', DECOUVERTES.ou, niveau, () => habitatTexte(e))}
           ${ligne('🕐', 'Quand', DECOUVERTES.quand, niveau, () =>

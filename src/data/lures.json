@@ -30,7 +30,9 @@
         "gobie": 3,
         "mulet": 2.5,
         "dorade": 1.5,
-        "chinchard": 1.5
+        "chinchard": 1.5,
+        "tacaud": 2.5,
+        "anchois": 1.5
       }
     },
     {
@@ -49,7 +51,11 @@
         "bar": 2,
         "sole": 3,
         "turbot": 2.5,
-        "sardine": 0.5
+        "sardine": 0.5,
+        "grondin": 2.5,
+        "rascasse": 3,
+        "raie": 2.5,
+        "merou": 1.5
       }
     },
     {
@@ -66,7 +72,11 @@
         "bar": 2.5,
         "sole": 0.2,
         "turbot": 0.2,
-        "gobie": 0.4
+        "gobie": 0.4,
+        "orphie": 3.5,
+        "anchois": 2,
+        "raie": 0.2,
+        "fletan": 0.2
       },
       "sansBouchon": true,
       "ramener": "rapide"
@@ -87,7 +97,10 @@
         "thon-rouge": 1.5,
         "espadon": 1.5,
         "gobie": 0.2,
-        "sardine": 0.3
+        "sardine": 0.3,
+        "congre": 2,
+        "merou": 2.5,
+        "anchois": 0.3
       },
       "sansBouchon": true,
       "ramener": "lent"
@@ -127,7 +140,8 @@
       "poissons": {
         "regalec": 3,
         "coelacanthe": 3.5,
-        "poisson-lune": 2.5
+        "poisson-lune": 2.5,
+        "fletan": 2.5
       }
     },
     {
@@ -147,7 +161,9 @@
         "requin-peau-bleue": 2,
         "requin-marteau": 2,
         "grand-requin-blanc": 2.5,
-        "megalodon": 5
+        "megalodon": 5,
+        "requin-renard": 2,
+        "congre": 1.5
       }
     }
   ]

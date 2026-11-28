@@ -765,17 +765,14 @@ button.danger {
 
 .titre {
   margin: 0;
-  font-size: clamp(56px, 11vw, 120px);
-  letter-spacing: 2px;
-  color: #fff;
-  text-shadow:
-    0 5px 0 #0b3a5c,
-    0 10px 24px rgba(0, 0, 0, 0.5);
+  line-height: 0;
   animation: flotte 3s ease-in-out infinite alternate;
 }
 
-.titre span {
-  color: #ffd166;
+/* Le logo du jeu (public/logo.webp). */
+.titre img {
+  width: clamp(320px, 46vw, 640px);
+  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45));
 }
 
 @keyframes flotte {
@@ -2349,6 +2346,18 @@ button.danger {
   min-width: 0;
 }
 
+/* Quelques mots sur le vrai poisson, comme dans un guide de la mer. */
+.co-description {
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--rarete, #ffd166);
+  border-radius: 0 8px 8px 0;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 13.5px;
+  line-height: 1.5;
+  font-style: italic;
+}
+
 .co-infos {
   margin-top: 14px;
   padding-top: 6px;
@@ -3145,4 +3154,264 @@ button.danger {
   50% {
     box-shadow: inset 0 -3px 6px rgba(120, 70, 0, 0.45), 0 0 26px rgba(255, 225, 140, 1);
   }
+}
+
+/* ---------- Multijoueur ---------- */
+
+/* Le menu : héberger ou rejoindre une partie sur le réseau local. */
+#menu-multi h3 {
+  margin: 8px 0 0;
+  font-size: 16px;
+  opacity: 0.85;
+}
+
+#menu-multi .champ-adresse {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#menu-multi .champ-adresse input {
+  font: inherit;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 2px solid #ffd166;
+  background: rgba(255, 255, 255, 0.95);
+  color: #14213d;
+  width: 190px;
+  user-select: text;
+}
+
+#menu-multi .message {
+  min-height: 22px;
+  max-width: 560px;
+  text-align: center;
+  font-size: 15px;
+}
+
+#menu-multi .message.erreur {
+  color: #ffb3a7;
+}
+
+/* Le bandeau du concours en cours, sous l'heure. */
+#concours-hud {
+  position: absolute;
+  top: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: rgba(12, 38, 66, 0.82);
+  border: 2px solid #ffd166;
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+/* (Les messages descendent d'un cran pour ne pas passer dessus.) */
+#hud:has(#concours-hud:not(.cache)) #toasts {
+  top: 96px;
+}
+
+#concours-hud b {
+  color: #ffd166;
+}
+
+#concours-hud .moi {
+  color: #9ef0b0;
+  font-weight: bold;
+}
+
+#concours-hud .detail {
+  opacity: 0.8;
+  font-size: 13px;
+}
+
+/* Le panneau des pêcheurs (touche J). */
+#joueurs h3 {
+  margin: 6px 0 8px;
+  color: #ffd166;
+}
+
+#joueurs .ligne.offre {
+  border: 2px solid #ffd166;
+  background: rgba(255, 209, 102, 0.12);
+}
+
+#joueurs .ligne.moi {
+  background: rgba(158, 240, 176, 0.14);
+}
+
+#joueurs .ligne.gagnant {
+  border: 2px solid #ffd166;
+}
+
+#joueurs .rang {
+  width: 34px;
+  text-align: center;
+  font-size: 20px;
+}
+
+.offre-poissons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+.grille-echange {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+/* Un poisson du seau, à cocher pour le donner. */
+button.poisson-echange {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #fff;
+  text-shadow: none;
+  box-shadow: none;
+  font-size: 13px;
+}
+
+button.poisson-echange small {
+  color: #ffd166;
+}
+
+button.poisson-echange.choisi,
+button.poisson-echange.choisi:hover:not(:disabled) {
+  background: rgba(158, 240, 176, 0.3);
+  border-color: #9ef0b0;
+}
+
+.champs-echange {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-bottom: 8px;
+}
+
+.champs-echange label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.champs-echange input {
+  font: inherit;
+  width: 110px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 2px solid #ffd166;
+  background: rgba(255, 255, 255, 0.95);
+  color: #14213d;
+  user-select: text;
+}
+
+.boutons-ligne {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.compte-a-rebours {
+  font-size: 18px;
+  margin-bottom: 10px;
+}
+
+.compte-a-rebours b {
+  color: #ffd166;
+}
+
+/* Les règles de concours, chez l'organisateur. */
+.regles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+button.regle {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 10px;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #fff;
+  text-shadow: none;
+  box-shadow: none;
+}
+
+button.regle .icone {
+  grid-row: span 2;
+  font-size: 26px;
+  align-self: center;
+}
+
+button.regle small {
+  font-weight: normal;
+  opacity: 0.8;
+}
+
+button.regle.choisi,
+button.regle.choisi:hover:not(:disabled) {
+  background: rgba(255, 209, 102, 0.22);
+  border-color: #ffd166;
+}
+
+/* La comparaison des statistiques : une colonne par pêcheur. */
+table.comparaison {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+
+table.comparaison th,
+table.comparaison td {
+  padding: 7px 10px;
+  text-align: center;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+table.comparaison tbody th {
+  text-align: left;
+  font-weight: normal;
+  white-space: nowrap;
+}
+
+table.comparaison thead th {
+  color: #ffd166;
+  font-size: 17px;
+}
+
+table.comparaison small {
+  display: block;
+  font-weight: normal;
+  font-size: 12px;
+  opacity: 0.75;
+  color: #fff;
+}
+
+table.comparaison .moi {
+  background: rgba(158, 240, 176, 0.1);
+}
+
+table.comparaison td.meilleur {
+  color: #ffd166;
+  font-weight: bold;
+}
+
+table.comparaison td.meilleur::before {
+  content: '👑 ';
 }

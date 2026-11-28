@@ -7,5 +7,9 @@ contextBridge.exposeInMainWorld('natif', {
   supprimer: (nom) => ipcRenderer.invoke('fichier:supprimer', nom),
   quitter: () => ipcRenderer.send('quitter'),
   pleinEcran: (actif) => ipcRenderer.send('plein-ecran', !!actif),
+  // Multijoueur : ouvrir un serveur sur cet ordinateur, l'arrêter, chercher ceux du réseau local.
+  heberger: (nom) => ipcRenderer.invoke('multi:heberger', nom),
+  arreterServeur: () => ipcRenderer.invoke('multi:arreter'),
+  chercherServeurs: () => ipcRenderer.invoke('multi:chercher'),
   surPleinEcran: (suite) => ipcRenderer.on('plein-ecran', (_e, actif) => suite(!!actif)),
 });

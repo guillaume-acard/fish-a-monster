@@ -852,7 +852,7 @@ function modeleCanne(): THREE.Group {
 }
 
 /** (Re)construit la canne du personnage d'après la canne choisie : longueur, épaisseur, anneaux, place et taille du moulinet. */
-function garnirCanne(groupe: THREE.Group, numero: number, tailleMoulinet: number): void {
+export function garnirCanne(groupe: THREE.Group, numero: number, tailleMoulinet: number): void {
   for (const enfant of [...groupe.children]) {
     groupe.remove(enfant);
     // (Les matériaux sont partagés : on ne libère que la géométrie.)
@@ -971,7 +971,8 @@ export class Joueur {
   /** 0 = pose au sol, 1 = pose en l'air ; glisse de l'une à l'autre pour éviter les à-coups. */
   private saut = 0;
 
-  constructor(scene: THREE.Scene) {
+  /** `tenue` : ce qui change par rapport à la tenue du joueur (multijoueur : chaque pêcheur a ses couleurs). */
+  constructor(scene: THREE.Scene, tenue: Partial<Tenue> = {}) {
     this.perso = creerPersonnage({
       peau: 0xf2c9a0,
       haut: 0xd9534a,
@@ -980,6 +981,7 @@ export class Joueur {
       cheveux: 0x5c3d1e,
       chaussures: 0x8a5a2b,
       gilet: 0x7a8450,
+      ...tenue,
     });
     scene.add(this.perso.groupe);
     this.definirChapeau('paille');
@@ -1047,6 +1049,7 @@ export class Joueur {
     const cle = `${numero}:${tailleMoulinet}`;
     if (cle === this.canneMontree) return;
     this.canneMontree = cle;
+    this.longueurCanne = 1.9 * aspectCanne(numero).longueur;
     garnirCanne(this.canneDos, numero, tailleMoulinet);
     garnirCanne(this.canneMain, numero, tailleMoulinet);
   }
@@ -1433,6 +1436,43 @@ export class Joueur {
     // Les mains serrent les rames ou la barre.
     poserMain(p.mainG, 0.9);
     poserMain(p.mainD, 0.9);
+  }
+
+  private longueurCanne = 1.9 * aspectCanne(1).longueur;
+
+  /** Où se trouve la pointe de la canne tenue en main (dans le monde) : c'est de là que part la ligne. */
+  pointeCanne(cible: THREE.Vector3): THREE.Vector3 {
+    this.perso.groupe.updateMatrixWorld(true);
+    return this.canneMain.localToWorld(cible.set(0, -0.2 + this.longueurCanne, 0));
+  }
+
+  /**
+   * Multijoueur : le personnage d'un autre joueur, à pied. On ne connaît que sa position : `phase` fait avancer
+   * ses pas, `elan` (0 à 1) dit s'il marche, `course` s'il court.
+   */
+  montrerAPied(x: number, y: number, z: number, angle: number, phase: number, elan: number, course: number, temps: number): void {
+    this.poser(x, y, z, angle);
+    animerMarche(this.perso, phase, elan, course, temps);
+    if (this.canneSortie) {
+      this.perso.brasD.rotation.x = -0.6;
+      this.perso.coudeD.rotation.x = -0.7;
+      poserMain(this.perso.mainD, 0.95);
+    }
+  }
+
+  /** Multijoueur : un autre joueur en train de pêcher, canne tendue vers l'eau (`combat` de 0 à 1 : il la lève et elle tremble). */
+  montrerEnPeche(x: number, y: number, z: number, angle: number, combat: number, temps: number): void {
+    this.poser(x, y, z, angle);
+    const p = this.perso;
+    animerMarche(p, 0, 0, 0, temps);
+    const tremble = combat * 0.05 * Math.sin(temps * 9);
+    p.brasD.rotation.x = -0.7 - 0.3 * combat + tremble;
+    p.coudeD.rotation.x = -0.75 - 0.15 * combat;
+    // La main gauche vient soutenir la canne.
+    p.brasG.rotation.set(-0.75 - 0.25 * combat + tremble, 0, 0.3);
+    p.coudeG.rotation.x = -0.9;
+    poserMain(p.mainD, 0.95);
+    poserMain(p.mainG, 0.8);
   }
 
   private appliquer(): void {

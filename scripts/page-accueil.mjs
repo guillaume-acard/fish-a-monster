@@ -13,4 +13,5 @@ fs.mkdirSync(SORTIE, { recursive: true });
 const page = fs.readFileSync(path.join(RACINE, 'site/index.html'), 'utf8').replaceAll('RELEASES', `${depot}/releases`);
 fs.writeFileSync(path.join(SORTIE, 'index.html'), page);
 fs.copyFileSync(path.join(RACINE, 'build/icon.png'), path.join(SORTIE, 'icon.png'));
+fs.copyFileSync(path.join(RACINE, 'public/logo.webp'), path.join(SORTIE, 'logo.webp'));
 console.log(`Page d'accueil écrite dans ${path.relative(RACINE, SORTIE)}/`);

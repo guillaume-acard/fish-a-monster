@@ -27,6 +27,30 @@ export interface VueCarte {
   remous: { x: number; z: number; rayon: number }[];
   /** Où est l'appât quand la ligne est lancée (un petit point rouge sur la carte). */
   appat?: { x: number; z: number } | null;
+  /** Multijoueur : où sont les autres pêcheurs. */
+  autres?: { x: number; z: number; nom: string; couleur: string }[];
+}
+
+/** Multijoueur : un autre pêcheur sur une carte, un point à sa couleur (et son nom sur la grande carte). */
+export function dessinerPecheur(c: CanvasRenderingContext2D, x: number, y: number, rayon: number, couleur: string, nom = ''): void {
+  c.save();
+  c.fillStyle = couleur;
+  c.strokeStyle = '#14213d';
+  c.lineWidth = 1.5;
+  c.beginPath();
+  c.arc(x, y, rayon, 0, Math.PI * 2);
+  c.fill();
+  c.stroke();
+  if (nom) {
+    c.font = 'bold 12px "Trebuchet MS", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'bottom';
+    c.lineWidth = 3;
+    c.strokeText(nom, x, y - rayon - 2);
+    c.fillStyle = '#fff';
+    c.fillText(nom, x, y - rayon - 2);
+  }
+  c.restore();
 }
 
 import { VENT, nomVent, origineVent, vitesseVent } from './vent';
@@ -225,6 +249,7 @@ export class Carte {
       c.stroke();
     }
     for (const b of vue.bateaux) dessinerBateau(c, X(b.x), Y(b.z), 13);
+    for (const a of vue.autres ?? []) dessinerPecheur(c, X(a.x), Y(a.z), 3.5, a.couleur);
 
     // --- Sonar ---
     const jx = X(vue.x);

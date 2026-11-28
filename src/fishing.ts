@@ -172,6 +172,8 @@ export interface ContextePeche {
   options: () => Options;
   /** Appelé quand un poisson vient d'entrer dans l'inventaire. */
   surPrise: () => void;
+  /** Appelé à l'instant où un poisson est pris, avec ce qu'on vient d'attraper (multijoueur : annonce et concours). */
+  surCapture?: (espece: Espece, poids: number, prix: number, nouveau: boolean, record: boolean) => void;
   /** Appelé quand on quitte la vue de pêche. */
   surFin: () => void;
   /** Appelé quand le stock de leurres change (appât mangé, leurre perdu). */
@@ -793,7 +795,7 @@ export class Peche {
         tirage -= poids[i];
         if (tirage < 0) {
           this.individu = candidats[i].individu;
-          this.individu.enLigne = true;
+          this.ctx.bancs.accrocher(this.individu, true);
           // Il part de là où on le voit nager, dans son banc.
           const depart = this.ctx.bancs.position(candidats[i].banc, this.individu);
           this.chasse = { x0: depart.x, z0: depart.z, detour: (Math.random() < 0.5 ? -1 : 1) * (0.4 + Math.random() * 2.6), facon: Math.random() };
@@ -821,7 +823,7 @@ export class Peche {
 
   /** Le poisson ne mord pas (ou se décroche) : il retourne nager avec son banc. */
   private relacherIndividu(): void {
-    if (this.individu) this.individu.enLigne = false;
+    if (this.individu) this.ctx.bancs.accrocher(this.individu, false);
     this.individu = null;
     this.chasse = null;
   }
@@ -1053,6 +1055,7 @@ export class Peche {
     const nouveau = !fiche;
     const record = !!fiche && poids > fiche.record;
     partie.collection[espece.id] = { n: (fiche?.n ?? 0) + 1, record: Math.max(fiche?.record ?? 0, poids) };
+    this.ctx.surCapture?.(espece, poids, prix, nouveau, record);
     // Plus on en attrape, mieux on connaît l'espèce : on apprend ses habitudes et on la pêche mieux.
     const niveauAvant = niveauPour(fiche?.n ?? 0);
     const niveau = niveauPour(fiche ? fiche.n + 1 : 1);

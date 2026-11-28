@@ -108,6 +108,17 @@ export function chargerVent(etat: EtatVent | undefined): void {
   majVent(0, 0);
 }
 
+/**
+ * Multijoueur : le vent est celui que calcule un autre joueur. On le rejoint en douceur, et l'on ne décide plus
+ * rien soi-même tant que ses nouvelles arrivent.
+ */
+export function suivreVent(etat: EtatVent | undefined): void {
+  if (!etat || !Number.isFinite(etat.angle) || !Number.isFinite(etat.force)) return;
+  cibleAngle = etat.angle;
+  cibleForce = Math.min(1, Math.max(0, etat.force));
+  prochain = 3;
+}
+
 /** Vitesse affichée (km/h) et nom marin du vent. */
 export function vitesseVent(force = VENT.force): number {
   return Math.round(force * 75);

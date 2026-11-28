@@ -2,6 +2,7 @@
 // un poisson rare, un énorme…). Les premiers ouvrent peu à peu le village : la boutique de pêche, le tailleur,
 // puis le ponton et ses bateaux.
 import { ORDRE_RARETES, especeParId, formaterArgent, formaterPoids, tailleDe, type Rarete } from './fish';
+import { NIVEAU_MAX, SEUILS_NIVEAU } from './connaissance';
 import type { Partie } from './save';
 
 /** Ce qu'on mesure pour décerner les badges. */
@@ -15,6 +16,12 @@ interface Bilan {
   enormes: number;
   pieces: number;
   bateaux: number;
+  /** Le poids du plus gros poisson jamais attrapé (kg). */
+  record: number;
+  /** Espèces connues sur le bout des doigts (niveau de maîtrise maximum). */
+  maitrisees: number;
+  /** Jours passés sur l'île. */
+  jours: number;
 }
 
 function bilan(partie: Partie): Bilan {
@@ -45,6 +52,9 @@ function bilan(partie: Partie): Bilan {
     enormes,
     pieces: partie.stats.pieces,
     bateaux: partie.bateaux.length,
+    record: Math.max(0, ...Object.values(partie.collection).map((fiche) => fiche.record)),
+    maitrisees: Object.values(partie.collection).filter((fiche) => fiche.n >= SEUILS_NIVEAU[NIVEAU_MAX - 1]).length,
+    jours: partie.jour,
   };
 }
 
@@ -145,6 +155,18 @@ export const BADGES: Badge[] = [
   { id: 'fortune', nom: 'Petite fortune', icone: '💰', description: 'Vendre pour 5 000 pièces de poisson au restaurant.', mesure: (b) => b.pieces, objectif: 5000, unite: 'pieces', bonusVente: 0.08 },
   { id: 'encyclopedie', nom: 'Encyclopédie', icone: '📚', description: 'Attraper 25 espèces différentes.', mesure: (b) => b.especes, objectif: 25, avantage: { lancer: 0.05 } },
   { id: 'mythe', nom: 'Mythe des mers', icone: '🔱', description: 'Attraper un poisson mythique.', mesure: (b) => b.auMoins.mythique, objectif: 1, avantage: { chance: 0.08 } },
+  // La seconde série : pour les pêcheurs qui restent longtemps sur l'île.
+  { id: 'robinson', nom: 'Robinson', icone: '🏝️', description: 'Passer 10 jours sur l’île.', mesure: (b) => b.jours, objectif: 10, avantage: { touche: 0.03 } },
+  { id: 'maitre', nom: 'Fin connaisseur', icone: '🎓', description: `Connaître une espèce sur le bout des doigts (niveau ${NIVEAU_MAX}).`, mesure: (b) => b.maitrisees, objectif: 1, avantage: { zone: 0.03 } },
+  { id: 'poids-lourd', nom: 'Poids lourd', icone: '🏋️', description: 'Attraper un poisson de 100 kg ou plus.', mesure: (b) => b.record, objectif: 100, unite: 'kg', avantage: { force: 0.04 } },
+  { id: 'armateur', nom: 'Armateur', icone: '🚤', description: 'Posséder 3 bateaux.', mesure: (b) => b.bateaux, objectif: 3, avantage: { bateau: 0.08 } },
+  { id: 'chasseur-de-legendes', nom: 'Chasseur de légendes', icone: '✨', description: 'Attraper 5 espèces légendaires différentes (ou plus rares encore).', mesure: (b) => b.auMoins.legendaire, objectif: 5, avantage: { decrochage: 0.08 } },
+  { id: 'cinq-cents', nom: 'Légende du ponton', icone: '🎣', description: 'Attraper 500 poissons.', mesure: (b) => b.prises, objectif: 500, avantage: { touche: 0.05 } },
+  { id: 'tonne', nom: 'Une tonne !', icone: '🏗️', description: 'Attraper 1 000 kg de poisson en tout.', mesure: (b) => b.kilos, objectif: 1000, unite: 'kg', avantage: { sac: 0.15 } },
+  { id: 'grand-maitre', nom: 'Grand maître', icone: '👑', description: `Connaître 5 espèces sur le bout des doigts (niveau ${NIVEAU_MAX}).`, mesure: (b) => b.maitrisees, objectif: 5, avantage: { zone: 0.05 } },
+  { id: 'dents-de-la-mer', nom: 'Les dents de la mer', icone: '🦈', description: 'Attraper un poisson secret.', mesure: (b) => b.auMoins.secret, objectif: 1, avantage: { fatigue: 0.1 } },
+  { id: 'savant', nom: 'Savant des océans', icone: '🔬', description: 'Attraper 35 espèces différentes.', mesure: (b) => b.especes, objectif: 35, avantage: { lancer: 0.08 } },
+  { id: 'millionnaire', nom: 'Roi de la criée', icone: '💎', description: 'Vendre pour 50 000 pièces de poisson au restaurant.', mesure: (b) => b.pieces, objectif: 50000, unite: 'pieces', bonusVente: 0.12 },
 ];
 
 // ---------- Les médailles : un dessin par badge ----------
@@ -153,6 +175,12 @@ const POISSON = '<path d="M-13 0C-7-8 5-8 11 0C5 8-7 8-13 0Z"/><path d="M-12 0L-
 const DIAMANT = '<path d="M-12-4l6-8h12l6 8-12 16z"/><path d="M-12-4h24M-6-12l6 8 6-8M0-4v16" stroke="#fff" stroke-width="1.2" fill="none"/>';
 const poids = (kilos: string) =>
   `<path d="M-10-5h20l5 18h-30z"/><circle cx="0" cy="-10" r="4.2" fill="none" stroke-width="2.8"/><text y="10" font-size="${kilos.length > 2 ? 9.5 : 12}" text-anchor="middle" fill="#fff" stroke="none" font-weight="bold" font-family="Trebuchet MS, sans-serif">${kilos}</text>`;
+const ETOILE = '<path d="M0-16l4.7 9.6 10.5 1.5-7.6 7.4 1.8 10.5L0 8l-9.4 5 1.8-10.5-7.6-7.4 10.5-1.5z"/>';
+const VOILIER = '<path d="M-14 6h28l-5 8h-18z"/><path d="M-1-16V4h-11z"/><path d="M2-11V4h9z"/>';
+const LIVRE = '<path d="M0-9c-5-3-10-3-15-1v18c5-2 10-2 15 1 5-3 10-3 15-1V-10c-5-2-10-2-15 1z"/><path d="M0-9V9" stroke="#fff" stroke-width="1.5"/>';
+const COURONNE = '<path d="M-14 8l-2-18 8 8 8-13 8 13 8-8-2 18z"/><path d="M-14 11h28v3.5h-28z"/>';
+const ecrit = (texte: string, y: number, taille: number) =>
+  `<text y="${y}" font-size="${taille}" text-anchor="middle" stroke="none" font-weight="bold" font-family="Trebuchet MS, sans-serif">${texte}</text>`;
 const place = (dessin: string, x: number, y: number, taille: number) => `<g transform="translate(${x} ${y}) scale(${taille})">${dessin}</g>`;
 
 /** Le dessin au centre de chaque médaille (repère : centre de la médaille en 0,0 ; tient dans un rond de rayon 18). */
@@ -185,6 +213,21 @@ const DESSINS: Record<string, string> = {
     '<path d="M-6-13h12l-3 5c7 3 10 9 10 14 0 5-5 7-13 7s-13-2-13-7c0-5 3-11 10-14z"/><circle cy="4" r="4.6" fill="none" stroke="#fff" stroke-width="1.7"/>',
   encyclopedie:
     '<g stroke="#fff" stroke-width="1.2"><rect x="-13" y="5" width="26" height="8" rx="1.5"/><rect x="-11" y="-4" width="24" height="8" rx="1.5"/><rect x="-13" y="-13" width="22" height="8" rx="1.5"/></g>',
+  // L'île de Robinson : un îlot, son palmier, et le soleil.
+  robinson:
+    '<path d="M-15 13a15 6.5 0 0 1 30 0z"/><path d="M-2 7c0-7 1-12 3-17" fill="none" stroke-width="2.8" stroke-linecap="round"/><path d="M1-10c-5-4-10-3-13 1 5-2 9-1 13-1zM1-10c5-4 10-3 13 1-5-2-9-1-13-1zM1-10c-2-5-6-7-10-6 4 1 7 3 10 6zM1-10c2-5 6-7 10-6-4 1-7 3-10 6z"/>',
+  maitre: `${place(POISSON, 1, 6, 0.85)}${place(ETOILE, 0, -10, 0.42)}`,
+  'poids-lourd': poids('100'),
+  armateur: `${place(VOILIER, 0, -8, 0.5)}${place(VOILIER, -9, 7, 0.5)}${place(VOILIER, 9, 7, 0.5)}`,
+  'chasseur-de-legendes': `${place(ETOILE, 0, -8, 0.48)}${place(ETOILE, -9, 7, 0.48)}${place(ETOILE, 9, 7, 0.48)}`,
+  'cinq-cents': `${ecrit('500', -2, 15)}${place(POISSON, 1, 9, 0.6)}`,
+  tonne: poids('1 t'),
+  'grand-maitre': `${place(COURONNE, 0, -6, 0.75)}${place(POISSON, 1, 10, 0.6)}`,
+  // Une mâchoire de requin grande ouverte, avec ses deux rangées de dents.
+  'dents-de-la-mer':
+    '<path d="M-15-5c5-8 25-8 30 0-1 11-7 19-15 19s-14-8-15-19z"/><path d="M-11-3l3.5 6 3.5-6 4 6 4-6 3.5 6 3.5-6zM-7 9l3-5 4 5 4-5 3 5z" fill="#fff"/>',
+  savant: `${place(LIVRE, 0, 4, 0.9)}${place(ETOILE, 0, -11, 0.36)}`,
+  millionnaire: `<circle r="15"/><circle r="11.5" fill="none" stroke="#fff" stroke-width="1.4"/><g fill="#fff">${ecrit('50k', 4.5, 11)}</g>`,
   mythe:
     '<path d="M0-13V16M-9-11v7c0 5 4 7 9 7s9-2 9-7v-7" fill="none" stroke-width="3.2" stroke-linecap="round"/><path d="M-9-17l-3.5 6h7zM9-17l-3.5 6h7zM0-20l-3.5 7h7z"/>',
 };

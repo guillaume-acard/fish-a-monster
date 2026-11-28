@@ -2,7 +2,7 @@
 // les poissons rares commencent à mordre, les remous et les bancs repérés par le sonar.
 // À côté, une légende dit quels poissons vivent dans chaque zone : de quoi choisir son coin de pêche.
 import { CHANCES, ESPECES, ORDRE_RARETES, RARETES, type Rarete, type Zone } from './fish';
-import { dessinerBateau, type VueCarte } from './minimap';
+import { dessinerBateau, dessinerPecheur, type VueCarte } from './minimap';
 import type { Partie } from './save';
 import type { Bancs } from './shoals';
 import { el } from './ui';
@@ -11,6 +11,8 @@ import {
   BORD_MAX,
   BOUTIQUE,
   CHANTIER,
+  CONCOURS,
+  ATELIER,
   ILOTS,
   LARGE_MAX,
   LOBE2,
@@ -250,6 +252,8 @@ export class GrandeCarte {
     c.fillText('👕', X(TAILLEUR.x), Y(TAILLEUR.z));
     c.fillText('🍽️', X(RESTAURANT.x), Y(RESTAURANT.z));
     c.fillText('⛵', X(CHANTIER.x), Y(CHANTIER.z));
+    c.fillText('🏆', X(CONCOURS.x), Y(CONCOURS.z) - 9);
+    c.fillText('🐟', X(ATELIER.x), Y(ATELIER.z));
     c.fillText('🏠', X(MAISON.x), Y(MAISON.z));
 
     // Le nom des zones, en haut de chaque anneau.
@@ -289,6 +293,7 @@ export class GrandeCarte {
 
     // Les bateaux.
     for (const b of vue.bateaux) dessinerBateau(c, X(b.x), Y(b.z), 17);
+    for (const a of vue.autres ?? []) dessinerPecheur(c, X(a.x), Y(a.z), 5, a.couleur, a.nom);
 
     // Toi : une flèche qui pointe là où tu regardes.
     c.save();

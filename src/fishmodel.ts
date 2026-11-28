@@ -54,6 +54,16 @@ const ALLURES: Record<string, Allure> = {
   coryphene: { dos: 0x055176, ventre: 0xf5e921, h: 0.3, e: 0.12, nageoires: 0x9ca71a, dore: true },
   voilier: { dos: 0x0a2676, ventre: 0xb7bdc6, h: 0.2, e: 0.12, forme: 'epee', nageoires: 0x29406a, taches: true },
   'requin-tigre': { dos: 0x454647, ventre: 0xf0f0ea, h: 0.24, e: 0.2, forme: 'requin', rayures: true, nageoires: 0x494a49 },
+  anchois: { dos: 0x2f5d6b, ventre: 0xdfe6e8, h: 0.16, e: 0.09, nageoires: 0x8f9a9a },
+  tacaud: { dos: 0x8a6a45, ventre: 0xd9cdb8, h: 0.36, e: 0.14, nageoires: 0x6d5a40 },
+  orphie: { dos: 0x2f7a5c, ventre: 0xe3e8e4, h: 0.07, e: 0.05, nageoires: 0x6f8f80 },
+  grondin: { dos: 0xc8452f, ventre: 0xf3d2c2, h: 0.24, e: 0.17, taches: true, nageoires: 0x3f6fb0 },
+  rascasse: { dos: 0xb5412c, ventre: 0xe7a98a, h: 0.36, e: 0.22, taches: true, nageoires: 0xc4553a },
+  congre: { dos: 0x4a4f55, ventre: 0xc9ccd0, h: 0.1, e: 0.09, nageoires: 0x33373c },
+  raie: { dos: 0x8c7a55, ventre: 0x9a8862, h: 0.85, e: 0.05, forme: 'plat', taches: true, nageoires: 0x9c8a63 },
+  merou: { dos: 0x6b4f35, ventre: 0xc9b48f, h: 0.38, e: 0.2, taches: true, nageoires: 0x5a4330 },
+  fletan: { dos: 0x4d5440, ventre: 0x5c634c, h: 0.55, e: 0.07, forme: 'plat', taches: true, nageoires: 0x5d6550 },
+  'requin-renard': { dos: 0x4b5b78, ventre: 0xeef0f2, h: 0.2, e: 0.16, forme: 'requin', nageoires: 0x3f4c66 },
 };
 
 const DEFAUT: Allure = { dos: 0x5f7f96, ventre: 0xe6ecf0, h: 0.25, e: 0.13 };
