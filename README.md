@@ -4,9 +4,21 @@ Jeu de pêche en 3D (Three.js + TypeScript + Vite), jouable dans le navigateur o
 
 Du petit gobie… jusqu'au mégalodon !
 
-## Jouer en ligne
+## Jouer
 
-La version web est publiée automatiquement sur GitHub Pages à chaque push sur `main`.
+Page d'accueil : https://guillaume-acard.github.io/fish-a-monster/ (téléchargement de l'application ou jeu en ligne).
+
+## Publication
+
+- **Site (GitHub Pages)** : chaque push sur `main` construit la page d'accueil (`site/index.html`) et la version web du jeu (dans `jouer/`), puis les déploie.
+- **Application de bureau** : mettre à jour `version` dans `package.json`, puis pousser un tag correspondant :
+  ```bash
+  git tag v0.1.0
+  git push origin v0.1.0
+  ```
+  Le workflow « Release desktop app » construit les installateurs Windows, macOS et Linux et les publie dans une GitHub Release. Les boutons de la page d'accueil pointent toujours vers la dernière version.
+
+Les applications ne sont pas signées : Windows SmartScreen affiche un avertissement (« Informations complémentaires » → « Exécuter quand même ») et macOS demande un clic droit → « Ouvrir ».
 
 ## Développement
 
@@ -16,6 +28,8 @@ npm run dev:web   # version navigateur (http://localhost:5173)
 npm run dev       # version Electron
 npm run build     # vérification des types + build dans dist/
 npm start         # build puis lancement Electron
+npm run dist      # installateur pour le système courant, dans release/
+npm run icone     # régénère build/icon.png
 ```
 
 Dans le navigateur, les parties sont sauvegardées dans le `localStorage` ; sous Electron, dans des fichiers.

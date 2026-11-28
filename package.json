@@ -10,15 +10,64 @@
     "dev:web": "vite",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
-    "start": "npm run build && node scripts/lancer.mjs --prod"
-  },
-  "dependencies": {
-    "three": "^0.170.0"
+    "start": "npm run build && node scripts/lancer.mjs --prod",
+    "build:pages": "tsc --noEmit && vite build --outDir _site/jouer --emptyOutDir && node scripts/page-accueil.mjs",
+    "icone": "electron scripts/generer-icone.cjs",
+    "dist": "npm run build && electron-builder --publish never"
   },
   "devDependencies": {
     "@types/three": "^0.170.0",
     "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
+    "three": "^0.170.0",
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
+  },
+  "author": "Guillaume Acard",
+  "homepage": "https://guillaume-acard.github.io/fish-a-monster/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/guillaume-acard/fish-a-monster.git"
+  },
+  "build": {
+    "appId": "io.github.guillaume-acard.fisher-monster",
+    "productName": "Fisher Monster",
+    "directories": {
+      "buildResources": "build",
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Fisher-Monster-Setup.${ext}"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.games",
+      "artifactName": "Fisher-Monster-mac.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "build/icon.png",
+      "category": "Game",
+      "artifactName": "Fisher-Monster-linux.${ext}"
+    }
   }
 }

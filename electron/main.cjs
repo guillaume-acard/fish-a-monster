@@ -59,6 +59,7 @@ async function creerFenetre() {
     minHeight: 540,
     title: 'Fisher Monster',
     backgroundColor: '#0b3a5c',
+    icon: path.join(__dirname, '..', 'build', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fisher Monster</title>
+    <meta name="description" content="Fisher Monster – jeu de pêche en 3D. Du petit gobie… jusqu'au mégalodon !" />
+    <link rel="icon" type="image/png" href="icon.png" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+      }
+      body {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 32px 16px;
+        font-family: 'Trebuchet MS', 'Segoe UI', sans-serif;
+        color: #fff;
+        text-align: center;
+        background: linear-gradient(#2a9fd6 0%, #1670a8 38%, #0b3557 100%) fixed;
+      }
+      .logo {
+        width: clamp(140px, 30vw, 220px);
+        height: auto;
+        filter: drop-shadow(0 12px 18px rgba(0, 0, 0, 0.35));
+      }
+      h1 {
+        margin: 18px 0 6px;
+        font-size: clamp(40px, 9vw, 84px);
+        line-height: 1;
+        text-shadow: 0 4px 0 rgba(0, 0, 0, 0.25);
+      }
+      h1 span {
+        color: #ffd166;
+      }
+      .sous-titre {
+        margin: 0 0 36px;
+        font-size: clamp(17px, 3vw, 22px);
+        opacity: 0.9;
+      }
+      .choix {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 18px;
+        justify-content: center;
+        width: 100%;
+        max-width: 640px;
+      }
+      .carte {
+        flex: 1 1 260px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        padding: 24px 20px;
+        border-radius: 18px;
+        background: rgba(255, 255, 255, 0.1);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+      }
+      .carte h2 {
+        margin: 0;
+        font-size: 22px;
+      }
+      .carte p {
+        margin: 0;
+        font-size: 15px;
+        opacity: 0.85;
+      }
+      .bouton {
+        display: inline-block;
+        margin-top: 6px;
+        padding: 14px 26px;
+        border-radius: 999px;
+        font-size: 18px;
+        font-weight: bold;
+        text-decoration: none;
+        color: #0b3557;
+        background: #ffd166;
+        box-shadow: 0 4px 0 #c9971f;
+        transition: transform 0.1s ease, box-shadow 0.1s ease;
+      }
+      .bouton:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 6px 0 #c9971f;
+      }
+      .bouton:active {
+        transform: translateY(2px);
+        box-shadow: 0 2px 0 #c9971f;
+      }
+      .bouton.clair {
+        color: #fff;
+        background: #1f8fd0;
+        box-shadow: 0 4px 0 #0b5e8f;
+      }
+      .bouton.clair:hover {
+        box-shadow: 0 6px 0 #0b5e8f;
+      }
+      .autres {
+        font-size: 14px;
+        opacity: 0.85;
+      }
+      .autres a,
+      footer a {
+        color: #fff;
+      }
+      footer {
+        margin-top: 36px;
+        font-size: 13px;
+        opacity: 0.7;
+      }
+    </style>
+  </head>
+  <body>
+    <img class="logo" src="icon.png" alt="" width="220" height="220" />
+    <h1>Fisher <span>Monster</span></h1>
+    <p class="sous-titre">Du petit gobie… jusqu'au mégalodon !</p>
+
+    <div class="choix">
+      <section class="carte">
+        <h2>🖥️ Application</h2>
+        <p>La meilleure expérience, en plein écran.</p>
+        <a id="telecharger" class="bouton" href="RELEASES/latest/download/Fisher-Monster-Setup.exe">Télécharger pour Windows</a>
+        <p class="autres" id="autres">
+          Aussi pour
+          <a href="RELEASES/latest/download/Fisher-Monster-mac.dmg">macOS</a> ·
+          <a href="RELEASES/latest/download/Fisher-Monster-linux.AppImage">Linux</a>
+        </p>
+      </section>
+      <section class="carte">
+        <h2>🌐 En ligne</h2>
+        <p>Directement dans le navigateur, sans rien installer.</p>
+        <a class="bouton clair" href="jouer/">Jouer en ligne</a>
+        <p class="autres">Clavier et souris recommandés</p>
+      </section>
+    </div>
+
+    <footer><a href="RELEASES">Toutes les versions</a></footer>
+
+    <script>
+      // Le bouton principal propose le fichier qui correspond au système du visiteur.
+      const base = 'RELEASES/latest/download/';
+      const systemes = {
+        windows: { nom: 'Windows', fichier: 'Fisher-Monster-Setup.exe' },
+        mac: { nom: 'macOS', fichier: 'Fisher-Monster-mac.dmg' },
+        linux: { nom: 'Linux', fichier: 'Fisher-Monster-linux.AppImage' },
+      };
+      const ua = navigator.userAgent;
+      const actuel = /Mac/i.test(ua) ? 'mac' : /Linux|X11/i.test(ua) && !/Android/i.test(ua) ? 'linux' : 'windows';
+      const bouton = document.getElementById('telecharger');
+      bouton.href = base + systemes[actuel].fichier;
+      bouton.textContent = 'Télécharger pour ' + systemes[actuel].nom;
+      document.getElementById('autres').innerHTML =
+        'Aussi pour ' +
+        Object.entries(systemes)
+          .filter(([cle]) => cle !== actuel)
+          .map(([, s]) => '<a href="' + base + s.fichier + '">' + s.nom + '</a>')
+          .join(' · ');
+    </script>
+  </body>
+</html>
