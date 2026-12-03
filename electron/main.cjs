@@ -1,5 +1,6 @@
 // Processus principal Electron : la fenêtre, les fichiers de sauvegarde et le bouton Quitter.
-const { app, BrowserWindow, ipcMain, Menu } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const multijoueur = require('./serveur.cjs');
@@ -143,11 +144,61 @@ async function creerFenetre() {
   const urlDev = process.env.VITE_DEV_SERVER_URL;
   if (urlDev) fenetre.loadURL(urlDev);
   else fenetre.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  return fenetre;
 }
 
-app.whenReady().then(() => {
+// ---------- Mises à jour : au démarrage, l'application cherche une nouvelle version sur GitHub ----------
+
+/** La page des versions, pour les systèmes où l'on ne peut pas installer la mise à jour tout seul. */
+const PAGE_VERSIONS = 'https://github.com/guillaume-acard/fish-a-monster/releases/latest';
+
+/**
+ * Windows et Linux : la nouvelle version se télécharge en arrière-plan pendant qu'on joue ; une fois prête, on
+ * propose de redémarrer (sinon elle s'installe quand on quitte le jeu). macOS : l'application n'est pas signée,
+ * elle ne peut pas se remplacer elle-même ; on propose d'ouvrir la page de téléchargement.
+ */
+function verifierMiseAJour(fenetre) {
+  if (!app.isPackaged) return;
+  const mac = process.platform === 'darwin';
+  autoUpdater.autoDownload = !mac;
+  autoUpdater.autoInstallOnAppQuit = !mac;
+  // (Hors ligne, ou GitHub injoignable : tant pis, on réessaiera au prochain lancement.)
+  autoUpdater.on('error', () => {});
+  if (mac) {
+    autoUpdater.on('update-available', async (info) => {
+      const { response } = await dialog.showMessageBox(fenetre, {
+        type: 'info',
+        buttons: ['Télécharger', 'Plus tard'],
+        defaultId: 0,
+        cancelId: 1,
+        title: 'Mise à jour',
+        message: `La version ${info.version} de Fish a Monster est sortie !`,
+        detail: 'Télécharge-la et remplace l’application : tes parties sont gardées.',
+      });
+      if (response === 0) void shell.openExternal(PAGE_VERSIONS);
+    });
+  } else {
+    autoUpdater.on('update-downloaded', async (info) => {
+      const { response } = await dialog.showMessageBox(fenetre, {
+        type: 'info',
+        buttons: ['Redémarrer maintenant', 'Plus tard'],
+        defaultId: 0,
+        cancelId: 1,
+        title: 'Mise à jour',
+        message: `La version ${info.version} de Fish a Monster est prête.`,
+        detail: 'Redémarre le jeu pour l’installer (tes parties sont gardées). Sinon, elle s’installera quand tu quitteras le jeu.',
+      });
+      // (Le jeu sauvegarde tout seul régulièrement ; on lui laisse le temps de la dernière sauvegarde.)
+      if (response === 0) setTimeout(() => autoUpdater.quitAndInstall(), 300);
+    });
+  }
+  autoUpdater.checkForUpdates().catch(() => {});
+}
+
+app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
-  creerFenetre();
+  const fenetre = await creerFenetre();
+  verifierMiseAJour(fenetre);
 });
 
 app.on('window-all-closed', () => app.quit());

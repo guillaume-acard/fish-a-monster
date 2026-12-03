@@ -39,10 +39,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: app-${{ matrix.os }}
+          # (Les fichiers latest*.yml et .blockmap servent aux mises à jour automatiques de l'application.)
           path: |
             release/*.exe
             release/*.dmg
+            release/*.zip
             release/*.AppImage
+            release/*.blockmap
+            release/latest*.yml
           if-no-files-found: error
 
   publish:

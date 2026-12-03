@@ -1,6 +1,6 @@
 {
   "name": "fisher-monster",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Fish a Monster – jeu de pêche en 3D",
   "type": "module",
@@ -32,6 +32,13 @@
   },
   "build": {
     "appId": "io.github.guillaume-acard.fisher-monster",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "guillaume-acard",
+        "repo": "fish-a-monster"
+      }
+    ],
     "productName": "Fish a Monster",
     "directories": {
       "buildResources": "build",
@@ -56,7 +63,8 @@
     },
     "mac": {
       "target": [
-        "dmg"
+        "dmg",
+        "zip"
       ],
       "icon": "build/icon.png",
       "category": "public.app-category.games",
@@ -72,6 +80,7 @@
     }
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "ws": "^8.23.1"
   }
 }
