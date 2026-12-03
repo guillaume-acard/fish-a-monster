@@ -937,6 +937,17 @@ button.danger {
   font-size: 18px;
 }
 
+/* Le code secret, dans le menu pause : discret, sous les boutons. */
+.code-secret {
+  justify-content: center;
+  margin-top: 16px;
+  font-size: 15px;
+}
+.code-secret input {
+  width: 170px;
+  text-transform: uppercase;
+}
+
 .champ-nom input {
   font: inherit;
   padding: 8px 12px;

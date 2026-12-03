@@ -564,6 +564,14 @@ export class PostTraitement {
   rendre(): void {
     this.composeur.render();
   }
+
+  /**
+   * L'image intermédiaire où la scène est dessinée avant les effets. (Les shaders dépendent de l'endroit où l'on
+   * dessine : pour les compiler à l'avance, il faut viser la même cible que le jeu.)
+   */
+  cibleDeRendu(): THREE.WebGLRenderTarget {
+    return this.composeur.readBuffer;
+  }
 }
 
 interface Trace {

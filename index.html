@@ -316,6 +316,13 @@
         <button data-action="menu">Menu principal</button>
         <button data-action="quitter">Quitter</button>
       </div>
+      <!-- Un code secret (par exemple pour recevoir des pièces). -->
+      <form id="code-secret" class="champ-nom code-secret" autocomplete="off">
+        <label for="code-secret-saisie">🔑 Code secret</label>
+        <input id="code-secret-saisie" type="text" maxlength="24" spellcheck="false" />
+        <button type="submit">Valider</button>
+      </form>
+      <p id="code-secret-reponse" class="aide"></p>
       <p id="pause-multi" class="aide cache"></p>
       <p class="aide">
         <span class="touches-marche">ZQSD</span> ou flèches : se déplacer · Maj : courir · Espace : sauter (et ramener la ligne en pêchant) · Souris : regarder · E : agir / pêcher · I : inventaire · M : carte de l'île · R : équipement (canne et leurre) · F : creuser (avec la pelle) · <span class="touche-photo">Q</span> : appareil photo · L : album photo · J : pêcheurs, échanges et concours (en multijoueur) · F11 :

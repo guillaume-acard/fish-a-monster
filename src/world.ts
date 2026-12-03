@@ -127,8 +127,8 @@ export const BATIMENTS = [BOUTIQUE, TAILLEUR, RESTAURANT, CHANTIER, CONCOURS, AT
 export const PANNEAU_PROJETS = { x: -9, z: 33, rayon: 0.75, cap: 0.1 };
 /** L'aquarium public : un pavillon près du tailleur, sa grande vitre tournée vers le village. */
 export const AQUARIUM = { x: -21, z: 24.5, rayon: 4.7, cap: 0.66 };
-/** Le phare, sur la pointe de sable à l'est du village. */
-export const PHARE = { x: 47.5, z: 27.8, rayon: 3.2 };
+/** Le phare, sur la pointe est de l'île, au-delà du restaurant (il se voit de loin, sans boucher la vue du village). */
+export const PHARE = { x: 52.1, z: -6.2, rayon: 3.2 };
 /** Le bout du ponton du départ, avant et après sa construction en grand ponton (il avance de 30 m vers le large). */
 const BOUT_PONTON = PONTON.z2;
 export const BOUT_GRAND_PONTON = PONTON.z2 + 30;
@@ -909,6 +909,14 @@ export class Monde {
 
   /** De 0 le jour à 1 en pleine nuit (mis à jour avec le ciel). */
   private nuit = 0;
+  /**
+   * Les lampes des aménagements pas encore bâtis : elles restent dans la scène, mais éteintes. (Montrer ou cacher
+   * une lumière change leur nombre, et three.js recompile alors tous les matériaux : un gros à-coup.)
+   */
+  private lampesEteintes = new Set<THREE.PointLight>();
+  private lampePhare: THREE.PointLight | null = null;
+  private lampeAquarium: THREE.PointLight | null = null;
+  private lampesPonton: THREE.PointLight[] = [];
   private phare = new THREE.Group();
   private faisceau = new THREE.Group();
   private matFaisceau: THREE.MeshBasicMaterial | null = null;
@@ -1024,9 +1032,11 @@ export class Monde {
     verre.position.y = HAUT + 1.15;
     g.add(verre);
     const lumiere = new THREE.PointLight(0xffe7a3, 0, 45, 1.4);
-    lumiere.position.y = HAUT + 1.15;
-    g.add(lumiere);
+    lumiere.position.set(PHARE.x, hauteurTerrain(PHARE.x, PHARE.z) + HAUT + 1.15, PHARE.z);
+    this.scene.add(lumiere);
     this.lampes.push(lumiere);
+    this.lampesEteintes.add(lumiere);
+    this.lampePhare = lumiere;
     // Les deux faisceaux : de longs cônes de lumière, opposés, qui tournent lentement.
     // (La lumière s'éteint en s'éloignant de la lanterne : les sommets sont de plus en plus sombres, et en mélange
     // additif le noir ne se voit pas. Deux cônes l'un dans l'autre, un fin et vif, un large et pâle, adoucissent le bord.)
@@ -1106,9 +1116,18 @@ export class Monde {
     eau.position.set(-1, 1.7, P + 0.02);
     g.add(eau);
     const lampe = new THREE.PointLight(0x7fd8ff, 0, 7, 1.5);
-    lampe.position.set(-1, 2.2, P - 0.4);
-    g.add(lampe);
+    {
+      // (Dans la scène, à l'endroit du bassin : voir lampesEteintes.)
+      const c = Math.cos(AQUARIUM.cap);
+      const sn = Math.sin(AQUARIUM.cap);
+      const lx = -1;
+      const lz = P - 0.4;
+      lampe.position.set(AQUARIUM.x + lx * c + lz * sn, hauteurTerrain(AQUARIUM.x, AQUARIUM.z) + 2.2, AQUARIUM.z - lx * sn + lz * c);
+    }
+    this.scene.add(lampe);
     this.lampes.push(lampe);
+    this.lampesEteintes.add(lampe);
+    this.lampeAquarium = lampe;
     // Les poissons du bassin.
     const especes = ['coryphene', 'rouget', 'vieille', 'saint-pierre', 'maquereau', 'grondin'];
     especes.forEach((id, i) => {
@@ -1137,12 +1156,48 @@ export class Monde {
     const avantLampes = this.lampes.length;
     this.creerPonton({ ...PONTON, z1: BOUT_PONTON - 0.5, z2: BOUT_GRAND_PONTON });
     const groupe = new THREE.Group();
-    groupe.add(...this.scene.children.splice(avantScene));
-    // (Ses lampes restent dans la liste : cachées avec le ponton, elles n'éclairent rien tant qu'il n'est pas bâti.)
+    const nouveaux = this.scene.children.splice(avantScene);
+    // (Ses lumières restent dans la scène, éteintes tant qu'il n'est pas bâti : voir lampesEteintes.)
+    for (const objet of nouveaux) {
+      if (objet instanceof THREE.PointLight) {
+        this.scene.add(objet);
+        this.lampesEteintes.add(objet);
+        this.lampesPonton.push(objet);
+      } else groupe.add(objet);
+    }
     void avantLampes;
     groupe.visible = false;
     this.scene.add(groupe);
     this.grandPonton = { groupe, obstacles: OBSTACLES.splice(avantObstacles), pieux: this.pieuxMarins.splice(avantPieux), pose: false };
+  }
+
+  /**
+   * Compile tout de suite les matériaux des aménagements encore cachés : le jour où on les bâtit, ils apparaissent
+   * sans à-coup. (À appeler une fois, au démarrage.)
+   */
+  prechauffer(rendu: THREE.WebGLRenderer, camera: THREE.Camera, cible: THREE.WebGLRenderTarget | null): void {
+    const groupes = [this.phare, this.aquarium, this.grandPonton?.groupe].filter((g): g is THREE.Group => !!g);
+    const avant = groupes.map((g) => g.visible);
+    const cibleAvant = rendu.getRenderTarget();
+    for (const g of groupes) g.visible = true;
+    try {
+      // (Le jeu dessine la scène dans l'image intermédiaire des effets : on compile pour cette cible-là.)
+      rendu.setRenderTarget(cible);
+      rendu.compile(this.scene, camera);
+      // (Les textures aussi : la peau des poissons de l'aquarium, les enseignes… sinon on les envoie à la carte
+      // graphique au moment où elles apparaissent.)
+      for (const g of groupes) {
+        g.traverse((objet) => {
+          const matieres = (objet as THREE.Mesh).material;
+          for (const m of Array.isArray(matieres) ? matieres : matieres ? [matieres] : []) {
+            for (const valeur of Object.values(m)) if (valeur instanceof THREE.Texture) rendu.initTexture(valeur);
+          }
+        });
+      }
+    } finally {
+      rendu.setRenderTarget(cibleAvant);
+      groupes.forEach((g, i) => (g.visible = avant[i]));
+    }
   }
 
   /** Montre (ou cache) ce que le joueur a fait construire sur l'île. */
@@ -1152,6 +1207,14 @@ export class Monde {
     ILE.grandPonton = etat.grandPonton;
     this.phare.visible = etat.phare;
     this.aquarium.visible = etat.aquarium;
+    const allumer = (lampe: THREE.PointLight | null, oui: boolean) => {
+      if (!lampe) return;
+      if (oui) this.lampesEteintes.delete(lampe);
+      else this.lampesEteintes.add(lampe);
+    };
+    allumer(this.lampePhare, etat.phare);
+    allumer(this.lampeAquarium, etat.aquarium);
+    for (const lampe of this.lampesPonton) allumer(lampe, etat.grandPonton);
     PONTON.z2 = etat.grandPonton ? BOUT_GRAND_PONTON : BOUT_PONTON;
     const g = this.grandPonton;
     if (g && g.pose !== etat.grandPonton) {
@@ -1395,7 +1458,7 @@ export class Monde {
     this.hemi.intensity = 0.5 + 0.08 * ciel + 0.45 * crepuscule + 1.3 * eclair;
     this.hemi.color.copy(COULEURS.cielNuit).lerp(COULEURS.cielJour, ciel).lerp(COULEURS.soleilCouchant, crepuscule * 0.35);
     this.hemi.groundColor.copy(COULEURS.solNuit).lerp(COULEURS.solJour, ciel);
-    for (const lampe of this.lampes) lampe.intensity = 9 * nuit;
+    for (const lampe of this.lampes) lampe.intensity = this.lampesEteintes.has(lampe) ? 0 : 9 * nuit;
     this.nuit = nuit;
     this.animerFumee();
   }

@@ -881,6 +881,34 @@ function parlerALOrganisateur(): void {
   ui.toast('🧑‍⚖️ « Un concours de pêche, ça se dispute à plusieurs ! Ouvre une partie en multijoueur (dans le menu principal), invite tes amis, et reviens me voir. »', '', { icone: '🏆' });
 }
 
+// ---------- Les codes secrets (menu pause) ----------
+
+/** Les codes reconnus, et les pièces qu'ils donnent (on les tape sans se soucier des majuscules, accents ou espaces). */
+const CODES_SECRETS: Record<string, number> = { PIECESDOR: 1000 };
+
+el('code-secret').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const saisie = el<HTMLInputElement>('code-secret-saisie');
+  const reponse = el('code-secret-reponse');
+  const code = saisie.value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/gi, '')
+    .toUpperCase();
+  saisie.value = '';
+  const pieces = CODES_SECRETS[code];
+  if (!partie || !pieces) {
+    sons.refus();
+    reponse.textContent = code ? 'Ce code ne marche pas.' : '';
+    return;
+  }
+  partie.argent += pieces;
+  sons.piece();
+  reponse.textContent = `Code accepté : +${formaterArgent(pieces)} pièces !`;
+  rafraichirAffichage();
+  void sauvegarder(true);
+});
+
 const menus = new Menus(
   {
     peutHeberger: !!window.natif,
@@ -1202,9 +1230,16 @@ function oublierCoffre(): void {
   tresors.cacherCoffre();
 }
 
+/** Les matériaux des projets de l'île encore cachés sont-ils déjà compilés ? (Une fois, au premier lancement.) */
+let prechauffe = false;
+
 function lancerPartie(): void {
   const p = partie!;
   oublierCoffre();
+  if (!prechauffe) {
+    prechauffe = true;
+    monde.prechauffer(rendu, camera, post.cibleDeRendu());
+  }
   fermerPhoto();
   // Les images de l'album sont rangées à part : on les retrouve (celles des photos que cette partie connaît).
   imagesPhotos = {};
