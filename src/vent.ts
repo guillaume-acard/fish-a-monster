@@ -17,6 +17,23 @@ export const VENT = {
   couverture: 0.3,
 };
 
+/**
+ * La tempête : elle se lève quand le vent tourne au coup de vent (voir tempete.ts, qui fait vivre ces valeurs).
+ * Le ciel, la pêche et les bateaux les lisent ici.
+ */
+export const TEMPETE = {
+  /** De 0 (rien) à 1 (en pleine tempête) : la pluie, le ciel noir, les monstres qui mordent. */
+  force: 0,
+  /** L'éclair du moment, de 0 à 1 : il illumine le ciel une fraction de seconde. */
+  eclair: 0,
+};
+
+/** La force que la tempête devrait avoir par ce vent (elle la rejoint en douceur). */
+export function tempeteVoulue(): number {
+  const t = Math.min(1, Math.max(0, (VENT.force - 0.7) / 0.12));
+  return t * t * (3 - 2 * t);
+}
+
 /** Les mêmes valeurs, pour les shaders (mer, ciel, palmes). */
 export const UNIFORMES_VENT = {
   uVent: { value: new THREE.Vector2(VENT.x, VENT.z) },
@@ -26,6 +43,8 @@ export const UNIFORMES_VENT = {
   /** Décalage des nuages dans le ciel. */
   uDeriveNuages: { value: new THREE.Vector2(0, 0) },
   uCouverture: { value: VENT.couverture },
+  /** La force de la tempête (0 à 1) : elle lève la grosse houle sur toute la mer. */
+  uTempete: { value: 0 },
 };
 
 /** Vers quoi le vent évolue, et dans combien d'heures (de jeu) il changera d'idée. */
@@ -39,10 +58,10 @@ const tour = (ecart: number) => Math.atan2(Math.sin(ecart), Math.cos(ecart));
 /** Choisit le temps qu'il fera dans les heures qui viennent. */
 function nouvelleCible(): void {
   const tirage = Math.random();
-  if (tirage < 0.045) {
-    // Un vrai coup de vent : rare, et il ne dure pas.
-    cibleForce = 0.8 + Math.random() * 0.2;
-    prochain = 1 + Math.random() * 1.5;
+  if (tirage < 0.06) {
+    // Un vrai coup de vent : rare, et il ne dure pas. C'est lui qui amène la tempête (voir tempete.ts).
+    cibleForce = 0.85 + Math.random() * 0.15;
+    prochain = 2 + Math.random() * 2;
   } else if (tirage < 0.17) {
     // Un vent frais.
     cibleForce = 0.52 + Math.random() * 0.22;
@@ -83,6 +102,7 @@ export function majVent(dt: number, heures: number): void {
   UNIFORMES_VENT.uVent.value.set(VENT.x, VENT.z);
   UNIFORMES_VENT.uForceVent.value = VENT.rafale;
   UNIFORMES_VENT.uCouverture.value = VENT.couverture;
+  UNIFORMES_VENT.uTempete.value = TEMPETE.force;
   UNIFORMES_VENT.uDeriveVent.value += (0.9 + 3.2 * VENT.rafale) * dt;
   const allure = (0.004 + 0.03 * VENT.rafale) * dt;
   UNIFORMES_VENT.uDeriveNuages.value.x -= VENT.x * allure;
@@ -119,6 +139,12 @@ export function suivreVent(etat: EtatVent | undefined): void {
   prochain = 3;
 }
 
+/** Fait se lever un coup de vent (et donc une tempête) pour quelques heures de jeu : pour les essais. */
+export function leverTempete(heures = 3): void {
+  cibleForce = 0.95;
+  prochain = heures;
+}
+
 /** Vitesse affichée (km/h) et nom marin du vent. */
 export function vitesseVent(force = VENT.force): number {
   return Math.round(force * 75);
@@ -139,4 +165,45 @@ export function origineVent(angle = VENT.angle): string {
   const noms = ['du nord', 'du nord-est', "de l'est", 'du sud-est', 'du sud', 'du sud-ouest', "de l'ouest", 'du nord-ouest'];
   const depuis = Math.atan2(Math.sin(angle), -Math.cos(angle));
   return noms[((Math.round(depuis / (Math.PI / 4)) % 8) + 8) % 8];
+}
+
+// ---------- La houle de tempête ----------
+
+/**
+ * Hauteur de la grosse houle au plus fort de la tempête (en mètres) : les crêtes montent d'environ 1,25 fois
+ * autant, les creux descendent de 0,75 fois autant.
+ */
+export const AMPLEUR_HOULE = 1.5;
+/**
+ * Trois trains de grandes vagues, surtout poussés par le vent : longueur d'onde (m), part de la hauteur, écart
+ * de direction par rapport au vent (radians) et décalage. (À garder identiques à HOULE_TEMPETE dans shaders.ts.)
+ */
+const TRAINS_HOULE = [
+  { longueur: 38, part: 0.55, ecart: 0, decalage: 0 },
+  { longueur: 23, part: 0.3, ecart: 0.42, decalage: 1.7 },
+  { longueur: 15, part: 0.15, ecart: -0.54, decalage: 4.1 },
+];
+
+/** L'eau s'apaise près du rivage : la houle n'y monte pas (`bord` : distance au rivage, en mètres). */
+export function abriHoule(bord: number): number {
+  const t = Math.min(1, Math.max(0, (bord - 3) / 25));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * La hauteur de la houle de tempête en (x, z) à l'instant `t` (horloge des shaders), en mètres, sans l'abri du
+ * rivage. Nulle par temps calme. Les crêtes sont pointues et les creux larges, comme de vraies vagues de mer.
+ */
+export function houleTempete(x: number, z: number, t: number): number {
+  const force = TEMPETE.force;
+  if (force < 0.001) return 0;
+  let h = 0;
+  for (const train of TRAINS_HOULE) {
+    const dx = Math.cos(train.ecart) * VENT.x - Math.sin(train.ecart) * VENT.z;
+    const dz = Math.cos(train.ecart) * VENT.z + Math.sin(train.ecart) * VENT.x;
+    const k = (Math.PI * 2) / train.longueur;
+    const w = 0.5 + 0.5 * Math.sin((x * dx + z * dz) * k - t * Math.sqrt(9.81 * k) + train.decalage);
+    h += train.part * ((w * w - 0.375) / 0.5);
+  }
+  return h * AMPLEUR_HOULE * force;
 }

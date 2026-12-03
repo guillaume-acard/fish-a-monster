@@ -29,8 +29,9 @@
       "nom": "Sonar de pêche",
       "icone": "📡",
       "bip": true,
-      "description": "Un vrai sonar : il envoie une onde et repère les bancs jusqu’au large.",
+      "description": "Un vrai sonar : il envoie une onde et repère les bancs jusqu’au large. Il montre aussi la taille de chaque poisson.",
       "portee": 130,
+      "taille": true,
       "prix": 2500
     },
     {
@@ -38,8 +39,10 @@
       "nom": "Sonar professionnel",
       "icone": "📡",
       "bip": true,
-      "description": "Un appareil puissant, idéal en bateau pour trouver les gros bancs.",
+      "description": "Un appareil puissant, idéal en bateau pour trouver les gros bancs. Il montre la taille des poissons, et leur rareté : un cercle bleu pour un rare, violet pour un légendaire, rouge pour un mythique.",
       "portee": 230,
+      "taille": true,
+      "rarete": true,
       "prix": 15000
     },
     {
@@ -47,8 +50,11 @@
       "nom": "Sonar des abysses",
       "icone": "📡",
       "bip": true,
-      "description": "Il voit presque toute la mer, jusqu'aux bancs de la haute mer.",
+      "description": "Il voit presque toute la mer, jusqu'aux bancs de la haute mer. Taille et rareté des poissons, et surtout : il signale les poissons secrets qui rôdent dans les parages.",
       "portee": 420,
+      "taille": true,
+      "rarete": true,
+      "secret": true,
       "prix": 90000
     }
   ]

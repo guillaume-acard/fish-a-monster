@@ -4,7 +4,8 @@ import donnees from './data/boats.json';
 import type { Zone } from './fish';
 import type { Entrees } from './input';
 import { MAT_PEINT_DOUBLE, assembler, boite, boule, cylindre, piece, teinter } from './outils3d';
-import { BORD_MAX, LARGE_MAX, MONDE_MAX, PONTON, PONTONS, RAYON_RIVAGE, distanceIle, eloignement, estMarchable, surPonton, versLeLarge } from './world';
+import { TEMPETE, VENT, abriHoule, houleTempete } from './vent';
+import { BORD_MAX, ILE, LARGE_MAX, MONDE_MAX, PONTON, PONTONS, RAYON_RIVAGE, distanceIle, eloignement, estMarchable, surPonton, versLeLarge } from './world';
 
 /** Distance au rivage (en plus de la demi-longueur du bateau) jusqu'à laquelle on peut descendre sur la plage. */
 const PORTEE_PLAGE = 5;
@@ -490,6 +491,17 @@ export class Bateau {
     } else {
       this.vitesse *= 0.5;
     }
+    // Dans la tempête, le vent pousse le bateau de travers : les petits bien plus que les gros.
+    if (TEMPETE.force > 0.05) {
+      // (Le phare guide les bateaux : ils ne dérivent presque plus.)
+      const derive = ((TEMPETE.force * (1.2 + 1.6 * VENT.rafale) * dt) / (1 + this.modele.longueur * 0.12)) * (ILE.phare ? 0.2 : 1);
+      const dx = this.x + VENT.x * derive;
+      const dz = this.z + VENT.z * derive;
+      if (this.eauLibre(dx, dz) && (eloignement(dx, dz) <= this.distanceMax || eloignement(dx, dz) <= eloignement(this.x, this.z))) {
+        this.x = dx;
+        this.z = dz;
+      }
+    }
     return { rotation, limite };
   }
 
@@ -551,11 +563,31 @@ export class Bateau {
     }
     if (this.volant) this.volant.rotation.z = this.volantRepos - this.braquage * 1.4;
     const allure = Math.abs(this.vitesse) / this.modele.vitesse;
-    this.groupe.position.set(this.x, Math.sin(phase) * 0.07 + allure * 0.05, this.z);
+    // Dans la tempête, il monte et descend avec la grosse houle, et suit la pente des vagues (nez en l'air dans
+    // la montée, piqué dans la descente, et il roule d'un bord sur l'autre).
+    let houle = 0;
+    let tangage = 0;
+    let roulis = 0;
+    if (TEMPETE.force > 0.001) {
+      const abri = abriHoule(distanceIle(this.x, this.z) - RAYON_RIVAGE);
+      if (abri > 0) {
+        const fx = Math.sin(this.angle);
+        const fz = Math.cos(this.angle);
+        const demi = Math.max(1, this.modele.longueur * 0.45);
+        houle = houleTempete(this.x, this.z, t) * abri;
+        const avant = houleTempete(this.x + fx * demi, this.z + fz * demi, t) * abri;
+        const arriere = houleTempete(this.x - fx * demi, this.z - fz * demi, t) * abri;
+        const droite = houleTempete(this.x + fz * 0.8, this.z - fx * 0.8, t) * abri;
+        const gauche = houleTempete(this.x - fz * 0.8, this.z + fx * 0.8, t) * abri;
+        tangage = -Math.atan2(avant - arriere, demi * 2) * 0.85;
+        roulis = Math.atan2(droite - gauche, 1.6) * 0.5;
+      }
+    }
+    this.groupe.position.set(this.x, Math.sin(phase) * 0.07 + allure * 0.05 + houle, this.z);
     this.groupe.rotation.set(
-      Math.sin(phase * 0.8) * 0.025 - allure * 0.06,
+      Math.sin(phase * 0.8) * 0.025 - allure * 0.06 + tangage,
       this.angle,
-      Math.cos(phase) * 0.03 + this.gite,
+      Math.cos(phase) * 0.03 + this.gite + roulis,
       'YXZ',
     );
   }

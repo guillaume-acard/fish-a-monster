@@ -404,6 +404,8 @@ body {
 #prise .mesure b {
   font-size: 19px;
   line-height: 1.2;
+  white-space: nowrap;
+  max-width: 100%;
   margin-top: auto;
   padding-top: 3px;
 }
@@ -871,6 +873,51 @@ button.danger {
   accent-color: #ffd166;
 }
 
+/* Les options tiennent sur un écran bas : la liste défile s'il le faut. */
+.options {
+  max-height: min(62vh, 640px);
+  overflow-y: auto;
+  padding-right: 10px;
+}
+
+.options h3 {
+  margin: 10px 0 0;
+  font-size: 20px;
+  color: #ffd166;
+  border-top: 2px solid rgba(255, 255, 255, 0.18);
+  padding-top: 12px;
+}
+
+.options select {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(8, 30, 52, 0.85);
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.options select:focus-visible {
+  outline: 2px solid #ffd166;
+}
+
+/* Le compteur d'images par seconde (option graphique). */
+#compteur-images {
+  position: fixed;
+  left: 8px;
+  bottom: 6px;
+  z-index: 60;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.5);
+  color: #b9f6ca;
+  font: 13px/1.4 ui-monospace, Consolas, monospace;
+  pointer-events: none;
+}
+
 .emplacements {
   display: flex;
   flex-direction: column;
@@ -949,6 +996,23 @@ button.danger {
   width: 32px;
   height: 32px;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+}
+
+/* Sa vitesse, en petit sous la pastille. */
+#carte-vent-vitesse {
+  position: absolute;
+  top: 27px;
+  left: 10px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: rgba(8, 28, 52, 0.92);
+  border: 1px solid rgba(255, 209, 102, 0.6);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
 }
 
 #carte-sonar {
@@ -1267,6 +1331,77 @@ button.danger {
   min-width: 6px;
 }
 
+/* Les graphiques du carnet : grille discrète, axe à gauche, numéros des jours dessous. */
+.st-graphique svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.st-graphique .grille line {
+  stroke: rgba(255, 255, 255, 0.1);
+  stroke-width: 1;
+}
+
+.st-graphique .grille line.base {
+  stroke: rgba(255, 255, 255, 0.35);
+}
+
+.st-graphique text {
+  fill: rgba(255, 255, 255, 0.72);
+  font: 13px 'Trebuchet MS', sans-serif;
+}
+
+.st-graphique text.axe {
+  text-anchor: end;
+}
+
+.st-graphique text.jour {
+  text-anchor: middle;
+}
+
+.st-graphique .survol {
+  fill: transparent;
+}
+
+.st-graphique .colonne.pointee .survol {
+  fill: rgba(255, 255, 255, 0.07);
+}
+
+.st-graphique .colonne.pointee text.jour {
+  fill: #ffd166;
+  font-weight: bold;
+}
+
+/* La bulle du survol : le jour, le total, et le détail série par série. */
+.st-bulle {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(6, 22, 40, 0.96);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.15);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.st-bulle div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.st-bulle i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 6px;
+}
+
 .st-legende {
   display: flex;
   flex-wrap: wrap;
@@ -1497,12 +1632,51 @@ button.danger {
   min-height: 0;
 }
 
-.gc-corps canvas {
+/* La carte et, par-dessus, ses deux boutons de zoom. */
+.gc-carte {
+  position: relative;
   height: 100%;
   aspect-ratio: 1;
   max-width: 58%;
-  object-fit: contain;
   flex: none;
+}
+
+.gc-corps canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.gc-zoom {
+  position: absolute;
+  right: 6%;
+  bottom: 6%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gc-zoom button {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 10px;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  background: rgba(8, 28, 52, 0.85);
+  color: #ffd166;
+  font: bold 22px/1 'Trebuchet MS', sans-serif;
+  cursor: pointer;
+}
+
+.gc-zoom button:hover:not(:disabled) {
+  background: rgba(20, 60, 100, 0.95);
+  border-color: #ffd166;
+}
+
+.gc-zoom button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .gc-legende h3 {
@@ -1853,7 +2027,10 @@ button.danger {
   position: absolute;
   left: 16px;
   bottom: 16px;
-  width: 250px;
+  /* (Il s'élargit un peu quand le poids et la valeur du seau prennent de la place.) */
+  min-width: 250px;
+  max-width: 330px;
+  box-sizing: border-box;
   padding: 10px 12px 9px;
   border-radius: 16px;
   background: rgba(12, 38, 66, 0.72);
@@ -1904,6 +2081,7 @@ button.danger {
 .seau-jauge {
   position: relative;
   flex: 1;
+  min-width: 110px;
   height: 22px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.14);
@@ -1925,6 +2103,12 @@ button.danger {
   justify-content: center;
   font-size: 13px;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  /* Jamais sur deux lignes : le poids reste lisible même quand les nombres sont grands. */
+  white-space: nowrap;
+}
+
+.seau-jauge b.long {
+  font-size: 11px;
 }
 
 .seau-valeur {
@@ -2198,6 +2382,17 @@ button.danger {
   line-height: 1;
   transform: translateY(-50%) scaleX(-1);
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
+}
+
+/* Contre la mouette voleuse : c'est elle qu'on voit avancer sur la jauge, à la place du poisson. */
+#combat.oiseau #distance-valeur::after {
+  content: '';
+  right: -18px;
+  width: 36px;
+  height: 30px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 50 40'%3E%3Cg stroke='%231b2a3a' stroke-width='1.6' stroke-linejoin='round'%3E%3Cpath d='M11 24 L1 20 L4 29 Z' fill='%23e8e8e2'/%3E%3Cellipse cx='22' cy='25' rx='13' ry='7.5' fill='%23fff'/%3E%3Ccircle cx='35' cy='18' r='6.5' fill='%23fff'/%3E%3Cpath d='M40.5 16 L49 19 L40.5 22 Z' fill='%23f2a900'/%3E%3Cpath d='M13 24 C10 9 20 2 31 3 C26 10 27 17 29 24 Z' fill='%23aeb6c2'/%3E%3C/g%3E%3Ccircle cx='37' cy='17' r='1.4' fill='%23111'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  transform: translateY(-50%);
 }
 
 #combat .etiquette.petite {
@@ -3415,3 +3610,357 @@ table.comparaison td.meilleur {
 table.comparaison td.meilleur::before {
   content: '👑 ';
 }
+
+/* ---------- Événements en cours : tempête, commande du chef, chasse au trésor ---------- */
+#evenements {
+  position: absolute;
+  top: 164px;
+  left: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 310px;
+  pointer-events: none;
+}
+.evenement {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 5px 8px;
+  border-radius: 10px;
+  border-left: 3px solid rgba(255, 255, 255, 0.4);
+  background: rgba(10, 40, 70, 0.62);
+  font-size: 14px;
+  line-height: 1.25;
+}
+.evenement .icone {
+  font-size: 18px;
+}
+.evenement.alerte {
+  border-left-color: #ff8a5c;
+  background: rgba(58, 30, 44, 0.74);
+}
+.evenement.bon {
+  border-left-color: #7ee2a0;
+}
+
+/* Le restaurant : l'ardoise de la commande du jour, au-dessus des poissons à vendre. */
+.ligne.commande,
+.commande.vide-commande {
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: rgba(255, 209, 102, 0.13);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 209, 102, 0.55);
+}
+.commande.vide-commande {
+  display: flex;
+  padding: 10px 14px;
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+}
+.ligne.commande.faite {
+  background: rgba(126, 226, 160, 0.12);
+  box-shadow: inset 0 0 0 1.5px rgba(126, 226, 160, 0.5);
+}
+.ligne.commande.trop-tard {
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 155, 155, 0.4);
+}
+.commande-merci {
+  margin-bottom: 8px;
+  color: #ffd166;
+  font-weight: bold;
+}
+
+/* L'équipement : les outils qu'on possède (la pelle). */
+.outils-equipement {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0 0 12px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.07);
+  font-size: 14px;
+}
+.outils-equipement h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.outils-equipement .outil.absent {
+  color: #cfe3f5;
+}
+.outils-equipement kbd {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #ffd166;
+  color: #1b2a3a;
+  font: bold 12px "Trebuchet MS", sans-serif;
+}
+
+/* La carte de l'île : les repères de la chasse au trésor, dans la légende. */
+.gc-reperes .bouteille {
+  border-radius: 50%;
+  background: #3fbf8a;
+  border: 2px solid #fff;
+}
+.gc-reperes .tresor {
+  background:
+    linear-gradient(45deg, transparent 40%, #d62828 40%, #d62828 60%, transparent 60%),
+    linear-gradient(-45deg, transparent 40%, #d62828 40%, #d62828 60%, transparent 60%);
+}
+
+/* ---------- Le mode photo : le viseur de l'appareil ---------- */
+
+body.mode-photo #raccourcis,
+body.mode-photo #evenements,
+body.mode-photo #equipement-hud,
+body.mode-photo #seau,
+body.mode-photo #carte,
+body.mode-photo #infos,
+body.mode-photo #concours-hud,
+body.mode-photo #indice {
+  display: none !important;
+}
+
+#photo {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  overflow: hidden;
+  font-family: 'Consolas', 'Courier New', monospace;
+  color: #fff;
+}
+
+#photo-cadre {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  /* Tout ce qui est hors du cadre est assombri : on ne photographie que ce qui est dedans. */
+  box-shadow: 0 0 0 200vmax rgba(8, 12, 16, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 3px;
+}
+
+#photo-cadre .coin {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  border: 3px solid #fff;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+}
+#photo-cadre .coin.hg { left: -2px; top: -2px; border-right: none; border-bottom: none; }
+#photo-cadre .coin.hd { right: -2px; top: -2px; border-left: none; border-bottom: none; }
+#photo-cadre .coin.bg { left: -2px; bottom: -2px; border-right: none; border-top: none; }
+#photo-cadre .coin.bd { right: -2px; bottom: -2px; border-left: none; border-top: none; }
+
+/* La mire du milieu : une petite croix. */
+#photo-cadre .mire {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  transform: translate(-50%, -50%);
+  background:
+    linear-gradient(#fff, #fff) center / 22px 1.5px no-repeat,
+    linear-gradient(#fff, #fff) center / 1.5px 22px no-repeat;
+  opacity: 0.55;
+}
+
+#photo-haut,
+#photo-bas {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 15px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+#photo-haut { top: 10px; }
+#photo-bas { bottom: 10px; }
+#photo-haut .rec { color: #ff6b6b; letter-spacing: 1px; }
+
+#photo-etat {
+  background: rgba(8, 12, 16, 0.6);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 16px;
+}
+#photo-etat[data-ton='bon'] { color: #8df0a8; }
+#photo-etat[data-ton='mauvais'] { color: #ffb4a8; }
+
+#photo-bas .zoom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 17px;
+  font-weight: bold;
+}
+#photo-bas .jauge {
+  width: 110px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.28);
+  overflow: hidden;
+}
+#photo-bas .jauge i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: #ffd166;
+}
+
+/* Le repère qui suit l'animal visé : quatre crochets, verts si la photo serait bonne. */
+#photo-repere {
+  position: absolute;
+  left: 0;
+  top: 0;
+  --trait: #ffb4a8;
+  background:
+    linear-gradient(var(--trait), var(--trait)) left top / 12px 2px no-repeat,
+    linear-gradient(var(--trait), var(--trait)) left top / 2px 12px no-repeat,
+    linear-gradient(var(--trait), var(--trait)) right top / 12px 2px no-repeat,
+    linear-gradient(var(--trait), var(--trait)) right top / 2px 12px no-repeat,
+    linear-gradient(var(--trait), var(--trait)) left bottom / 12px 2px no-repeat,
+    linear-gradient(var(--trait), var(--trait)) left bottom / 2px 12px no-repeat,
+    linear-gradient(var(--trait), var(--trait)) right bottom / 12px 2px no-repeat,
+    linear-gradient(var(--trait), var(--trait)) right bottom / 2px 12px no-repeat;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
+}
+#photo-repere[data-ton='bon'] { --trait: #8df0a8; }
+#photo-etiquette {
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  transform: translate(-50%, -6px);
+  white-space: nowrap;
+  font-size: 13px;
+  background: rgba(8, 12, 16, 0.6);
+  border-radius: 5px;
+  padding: 2px 7px;
+}
+
+#photo-aide {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 14px;
+  text-align: center;
+  font-size: 13px;
+  opacity: 0.8;
+  font-family: 'Trebuchet MS', sans-serif;
+}
+
+#photo-eclair {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+}
+#photo-eclair.actif { animation: eclair-photo 0.38s ease-out; }
+@keyframes eclair-photo {
+  0% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+
+/* Le tirage qui sort de l'appareil après une bonne photo. */
+#photo-tirage {
+  position: absolute;
+  right: 26px;
+  top: 90px;
+  width: 250px;
+  padding: 10px 10px 12px;
+  background: #fdfaf2;
+  color: #2b2b2b;
+  border-radius: 3px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  font-family: 'Trebuchet MS', sans-serif;
+  opacity: 0;
+  transform: translateY(-30px) rotate(4deg);
+  transition: opacity 0.3s, transform 0.3s;
+}
+#photo-tirage.visible {
+  opacity: 1;
+  transform: translateY(0) rotate(2.5deg);
+}
+#photo-tirage img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  background: #222;
+}
+#photo-tirage .nom { margin-top: 8px; font-weight: bold; font-size: 16px; }
+#photo-tirage .legende { font-size: 13px; color: #555; margin-top: 2px; }
+.etoiles { color: #e2a81c; letter-spacing: 1px; }
+
+/* ---------- L'album photo ---------- */
+
+#album .defilant { max-height: 66vh; }
+.page-album {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 22px 18px;
+  padding: 16px 12px 20px;
+  border-radius: 10px;
+  /* Une page de carton brun, comme un vieil album. */
+  background: #4a382b repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.025) 0 2px, transparent 2px 5px);
+}
+.tirage {
+  background: #fdfaf2;
+  color: #2b2b2b;
+  padding: 9px 9px 11px;
+  border-radius: 3px;
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.45);
+  transform: rotate(var(--penche, 0deg));
+  transition: transform 0.15s;
+  cursor: pointer;
+}
+.tirage:hover { transform: rotate(0deg) scale(1.03); }
+.tirage .image {
+  aspect-ratio: 3 / 2;
+  background: #20262c;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.tirage .image img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tirage .image span { font-size: 54px; }
+.tirage .nom { margin-top: 8px; font-weight: bold; font-size: 15px; color: #2b2b2b; }
+.tirage .detail { font-size: 12px; color: #6a6258; margin-top: 3px; }
+.tirage .etoiles { font-size: 17px; }
+.tirage.vide { cursor: default; background: #e9e2d2; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.3); }
+.tirage.vide:hover { transform: rotate(var(--penche, 0deg)); }
+.tirage.vide .image { background: #cfc6b3; border: 2px dashed #a89c85; }
+.tirage.vide .image span { color: #a89c85; font-weight: bold; }
+.tirage.vide .nom { color: #7a7060; }
+.tirage.vide .prime { color: #8a6a12; }
+
+.album-grand {
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 12, 16, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: inherit;
+  cursor: zoom-out;
+}
+.tirage.grand {
+  width: min(680px, 84%);
+  transform: rotate(-1deg);
+  padding: 14px 14px 16px;
+  cursor: zoom-out;
+}
+.tirage.grand:hover { transform: rotate(-1deg); }
+.tirage.grand .nom { font-size: 20px; }
+.tirage.grand .detail { font-size: 14px; }
+.tirage.grand .image span { font-size: 120px; }

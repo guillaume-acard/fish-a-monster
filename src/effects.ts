@@ -313,9 +313,10 @@ export class Vagues {
 
   /**
    * Le bateau, à cet endroit (son étrave) et dans cette direction (`cap`), lève une crête de chaque côté.
-   * `largeur` est celle du bateau, `allure` sa vitesse en mètres par seconde.
+   * `largeur` est celle du bateau, `allure` sa vitesse en mètres par seconde. `echelle` : moins de 1 pour un
+   * sillage miniature (celui d'un marcheur qui avance dans l'eau), plus petit, plus bref et plus discret.
    */
-  deposer(x: number, z: number, cap: number, largeur: number, allure: number): void {
+  deposer(x: number, z: number, cap: number, largeur: number, allure: number, echelle = 1): void {
     const dx = Math.sin(cap);
     const dz = Math.cos(cap);
     for (const cote of [-1, 1]) {
@@ -331,13 +332,13 @@ export class Vagues {
       const az = -dz * 0.82 + ez * 0.57;
       // (Un peu d'irrégularité : deux vagues ne sont jamais pareilles.)
       c.angle = Math.atan2(-az, ax) + (Math.random() - 0.5) * 0.25;
-      const ecarte = 0.5 + allure * 0.07;
+      const ecarte = (0.5 + allure * 0.07) * Math.sqrt(echelle);
       c.vx = ex * ecarte;
       c.vz = ez * ecarte;
       c.age = 0;
-      c.vie = (2.4 + allure * 0.08) * (0.8 + Math.random() * 0.4);
-      c.taille = (0.8 + largeur * 0.45) * (0.75 + Math.random() * 0.5);
-      c.force = 0.7 + Math.random() * 0.3;
+      c.vie = (2.4 + allure * 0.08) * (0.8 + Math.random() * 0.4) * (0.55 + 0.45 * echelle);
+      c.taille = (0.8 + largeur * 0.45) * (0.75 + Math.random() * 0.5) * echelle;
+      c.force = (0.7 + Math.random() * 0.3) * (0.6 + 0.4 * echelle);
     }
   }
 
@@ -475,36 +476,58 @@ const RETOUCHE = {
  * ciel, les feuillages découpés, tout ce qui est transparent ou que son shader fait bouger (herbe, palmes, linge).
  */
 class OcclusionAmbiante extends GTAOPass {
-  private visibles = new Map<THREE.Object3D, boolean>();
+  /** Ce qu'il faut cacher à la passe, et si chaque objet était visible avant qu'on le cache. */
+  private aCacher: THREE.Object3D[] = [];
+  private etaient: boolean[] = [];
+  private images = 0;
 
   overrideVisibility(): void {
-    const ignore = (m: THREE.Material) =>
-      m.transparent || m.alphaTest > 0 || (m as THREE.ShaderMaterial).isShaderMaterial === true || m.userData.sansOcclusion === true;
-    this.scene.traverse((objet) => {
-      this.visibles.set(objet, objet.visible);
-      const o = objet as THREE.Mesh & { isPoints?: boolean; isLine?: boolean; isSprite?: boolean };
-      if (o.isPoints || o.isLine || o.isSprite) objet.visible = false;
-      else if (o.isMesh && (Array.isArray(o.material) ? o.material.some(ignore) : ignore(o.material))) objet.visible = false;
-    });
+    // Parcourir toute la scène à chaque image coûtait cher : la liste de ce qu'on cache n'est refaite que de
+    // temps en temps (un objet apparu entre-temps est simplement mesuré, une seconde au plus).
+    if (this.images-- <= 0) {
+      this.images = 60;
+      const ignore = (m: THREE.Material) =>
+        m.transparent || m.alphaTest > 0 || (m as THREE.ShaderMaterial).isShaderMaterial === true || m.userData.sansOcclusion === true;
+      this.aCacher.length = 0;
+      this.scene.traverse((objet) => {
+        const o = objet as THREE.Mesh & { isPoints?: boolean; isLine?: boolean; isSprite?: boolean };
+        if (o.isPoints || o.isLine || o.isSprite) this.aCacher.push(objet);
+        else if (o.isMesh && (Array.isArray(o.material) ? o.material.some(ignore) : ignore(o.material))) this.aCacher.push(objet);
+      });
+    }
+    for (let i = 0; i < this.aCacher.length; i++) {
+      this.etaient[i] = this.aCacher[i].visible;
+      this.aCacher[i].visible = false;
+    }
   }
 
   restoreVisibility(): void {
-    this.scene.traverse((objet) => {
-      const visible = this.visibles.get(objet);
-      if (visible !== undefined) objet.visible = visible;
-    });
-    this.visibles.clear();
+    for (let i = 0; i < this.aCacher.length; i++) this.aCacher[i].visible = this.etaient[i];
   }
+}
+
+/** Les réglages graphiques qui touchent la chaîne de rendu. */
+export interface ReglagesRendu {
+  /** Ombres douces dans les creux et les recoins. */
+  occlusion: boolean;
+  /** Halo lumineux sur ce qui brille. */
+  halo: boolean;
+  /** Anticrénelage : les bords des objets sont lissés. */
+  lissage: boolean;
 }
 
 export class PostTraitement {
   private composeur: EffectComposer;
+  private occlusion: OcclusionAmbiante;
+  private halo: UnrealBloomPass;
+  private taille = { largeur: 1, hauteur: 1, densite: 1 };
 
   constructor(rendu: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
     const cible = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composeur = new EffectComposer(rendu, cible);
     this.composeur.addPass(new RenderPass(scene, camera));
     const occlusion = new OcclusionAmbiante(scene, camera, 1, 1);
+    this.occlusion = occlusion;
     // Rayon en mètres : assez grand pour ombrer le dessous d'un auvent, assez petit pour ne pas salir le sable.
     // `thickness` bas : un objet mince (une jambe, un poteau) n'assombrit pas le sol loin derrière lui, sinon
     // les personnages traînent une auréole sombre autour des pieds.
@@ -512,14 +535,30 @@ export class PostTraitement {
     occlusion.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
     occlusion.blendIntensity = 1;
     this.composeur.addPass(occlusion);
-    this.composeur.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.45, 0.7, 1.05));
+    this.halo = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.45, 0.7, 1.05);
+    this.composeur.addPass(this.halo);
     this.composeur.addPass(new ShaderPass(RETOUCHE));
     this.composeur.addPass(new OutputPass());
   }
 
   redimensionner(largeur: number, hauteur: number, densite: number): void {
+    this.taille = { largeur, hauteur, densite };
     this.composeur.setPixelRatio(densite);
     this.composeur.setSize(largeur, hauteur);
+  }
+
+  /** Options graphiques : allume ou éteint les effets coûteux. */
+  regler(r: ReglagesRendu): void {
+    this.occlusion.enabled = r.occlusion;
+    this.halo.enabled = r.halo;
+    const echantillons = r.lissage ? 4 : 0;
+    for (const cible of [this.composeur.renderTarget1, this.composeur.renderTarget2]) {
+      if (cible.samples === echantillons) continue;
+      cible.samples = echantillons;
+      // (Les tampons sont refaits à la prochaine image, avec ou sans anticrénelage.)
+      cible.dispose();
+    }
+    this.redimensionner(this.taille.largeur, this.taille.hauteur, this.taille.densite);
   }
 
   rendre(): void {

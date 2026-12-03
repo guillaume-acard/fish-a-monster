@@ -49,15 +49,15 @@ TEXTURE_MATIERES.needsUpdate = true;
 const images = new Map<NomCouche, HTMLImageElement>();
 const rapports = new Map<NomCouche, Float32Array>();
 
-/** Les espèces dont l'illustration a bien été chargée. */
-const illustrations = new Set<string>();
+/** Les espèces dont l'illustration a bien été chargée, et l'image elle-même (les modèles 3D sont taillés dedans). */
+const illustrations = new Map<string, HTMLImageElement>();
 
 /** Les éléments du visage peints (public/visage), détourés sur fond transparent. */
 export type PieceVisage = 'oeil' | 'bouche' | 'sourcil';
 const piecesVisage = new Map<PieceVisage, HTMLImageElement>();
 
-/** Images du décor (public/decor) : la palme des palmiers… */
-export type ImageDecor = 'palme' | 'feuillage';
+/** Images du décor (public/decor) : la palme et l'écorce des palmiers, le feuillage des buissons. */
+export type ImageDecor = 'palme' | 'feuillage' | 'ecorce';
 const imagesDecor = new Map<ImageDecor, HTMLImageElement>();
 
 function chargerImage(adresse: string): Promise<HTMLImageElement | null> {
@@ -118,9 +118,10 @@ export async function chargerTextures(especes: string[]): Promise<void> {
       if (img) ranger(nom, img);
     }),
     ...especes.map(async (id) => {
-      if (await chargerImage(`${base}poissons/${id}.webp`)) illustrations.add(id);
+      const img = await chargerImage(`${base}poissons/${id}.webp`);
+      if (img) illustrations.set(id, img);
     }),
-    ...(['palme', 'feuillage'] as const).map(async (nom) => {
+    ...(['palme', 'feuillage', 'ecorce'] as const).map(async (nom) => {
       const img = await chargerImage(`${base}decor/${nom}.webp`);
       if (img) imagesDecor.set(nom, img);
     }),
@@ -163,6 +164,11 @@ export function piecesDuVisage(): Record<PieceVisage, HTMLImageElement> | null {
   const bouche = piecesVisage.get('bouche');
   const sourcil = piecesVisage.get('sourcil');
   return oeil && bouche && sourcil ? { oeil, bouche, sourcil } : null;
+}
+
+/** L'image de l'illustration d'une espèce (le poisson de profil, la tête à droite, sur fond transparent), si elle est chargée. */
+export function imageIllustration(id: string): HTMLImageElement | null {
+  return illustrations.get(id) ?? null;
 }
 
 /** Adresse de l'illustration d'une espèce, ou null s'il n'y en a pas. */

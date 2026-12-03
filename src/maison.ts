@@ -10,10 +10,17 @@ import { assembler, boite, boule, cylindre } from './outils3d';
 import { creerChapeau, garnirCanne, type StyleChapeau } from './player';
 import { CANNES, MOULINETS } from './rods';
 import type { Partie } from './save';
-import { MAISON, MILIEU_MAISON, PIECE_MAISON, plancherMaison } from './world';
+import { EPAISSEUR_MURS, MAISON, MILIEU_MAISON, PIECE_MAISON, plancherMaison } from './world';
 
 /** Combien de trophées tiennent au mur du fond (deux rangées de quatre). */
 export const PLACES_TROPHEES = 8;
+/** Les places sous le perron, avec la galerie des trophées (un projet de l'île). */
+const PLACES_GALERIE = 4;
+
+/** Combien de trophées on peut accrocher en tout, galerie comprise. */
+export function placesTrophees(partie: Partie): number {
+  return PLACES_TROPHEES + (partie.amenagements.includes('galerie') ? PLACES_GALERIE : 0);
+}
 
 const BOIS = 0x7a4f2a;
 const BOIS_SOMBRE = 0x5e3d26;
@@ -113,7 +120,7 @@ export class Interieur {
   /** Met la maison à jour d'après la partie : trophées, cannes, moulinets et chapeaux. À appeler quand elle change. */
   maj(partie: Partie | null): void {
     const signature = partie
-      ? JSON.stringify([partie.trophees, Object.keys(partie.cannes), partie.moulinets, partie.chapeaux])
+      ? JSON.stringify([partie.trophees, Object.keys(partie.cannes), partie.moulinets, partie.chapeaux, partie.amenagements])
       : '';
     if (signature === this.signature) return;
     this.signature = signature;
@@ -125,16 +132,19 @@ export class Interieur {
     const fin = MILIEU_MAISON - 1.15;
 
     // ---------- Les trophées, au mur du fond ----------
-    partie.trophees.slice(-PLACES_TROPHEES).forEach((trophee, i) => {
+    partie.trophees.slice(-placesTrophees(partie)).forEach((trophee, i) => {
       const espece = especeParId(trophee.id);
       if (!espece) return;
+      // Les huit premiers au mur du fond ; les suivants dehors, sur la façade, sous le perron (la galerie).
+      const dehors = i >= PLACES_TROPHEES;
       // (Un gobie tient dans la main, un requin ferait le tour de la pièce : on garde l'ordre des tailles,
       // mais tout doit tenir sur sa planche.)
-      const longueur = Math.min(2.3, Math.max(0.45, longueurAffichee(trophee.poids) * 0.85));
-      const x = -4.5 + (i % 4) * 3;
-      const y = i < 4 ? 2.02 : 0.98;
+      const longueur = Math.min(dehors ? 1.5 : 2.3, Math.max(0.45, longueurAffichee(trophee.poids) * 0.85));
+      const k = i - PLACES_TROPHEES;
+      const x = dehors ? [-5.0, -2.05, 2.05, 5.0][k] : -4.5 + (i % 4) * 3;
+      const y = dehors ? 1.6 : i < 4 ? 2.02 : 0.98;
       const support = new THREE.Group();
-      support.position.set(x, y, M.arriere + 0.05);
+      support.position.set(x, y, dehors ? M.avant + EPAISSEUR_MURS + 0.03 : M.arriere + 0.05);
       const hauteur = Math.min(0.42, Math.max(0.2, longueur * 0.3));
       support.add(assembler([boule(BOIS, 1, 0, 0, 0, longueur * 0.6 + 0.12, hauteur, 0.035), boule(BOIS_SOMBRE, 1, 0, 0, -0.012, longueur * 0.6 + 0.16, hauteur + 0.04, 0.03)]));
       const poisson = creerPoisson(trophee.id);

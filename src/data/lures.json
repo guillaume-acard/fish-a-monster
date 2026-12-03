@@ -79,7 +79,8 @@
         "fletan": 0.2
       },
       "sansBouchon": true,
-      "ramener": "rapide"
+      "ramener": "rapide",
+      "proieMin": 0.08
     },
     {
       "id": "poisson-nageur",
@@ -96,14 +97,12 @@
         "thon-germon": 3,
         "thon-rouge": 1.5,
         "espadon": 1.5,
-        "gobie": 0.2,
-        "sardine": 0.3,
         "congre": 2,
-        "merou": 2.5,
-        "anchois": 0.3
+        "merou": 2.5
       },
       "sansBouchon": true,
-      "ramener": "lent"
+      "ramener": "lent",
+      "proieMin": 0.6
     },
     {
       "id": "calmar",
@@ -124,7 +123,8 @@
         "regalec": 1.5
       },
       "sansBouchon": true,
-      "ramener": "rapide"
+      "ramener": "rapide",
+      "proieMin": 5
     },
     {
       "id": "lumineux",
@@ -142,7 +142,8 @@
         "coelacanthe": 3.5,
         "poisson-lune": 2.5,
         "fletan": 2.5
-      }
+      },
+      "proieMin": 1
     },
     {
       "id": "appat-sanglant",
@@ -164,7 +165,8 @@
         "megalodon": 5,
         "requin-renard": 2,
         "congre": 1.5
-      }
+      },
+      "proieMin": 3
     }
   ]
 }

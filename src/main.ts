@@ -2,7 +2,14 @@
 import './style.css';
 import * as THREE from 'three';
 import { Aquarium } from './aquarium';
-import { VENT, chargerVent, etatVent, majVent, suivreVent } from './vent';
+import { TEMPETE, VENT, chargerVent, etatVent, leverTempete, majVent, suivreVent } from './vent';
+import { Tempete } from './tempete';
+import { MORCEAUX, PORTEE_BOUTEILLE, Tresors, aLaPelle, fouiller, ouvrirTresor, type Butin, majBouteille, peutCreuser, ramasserBouteille, repereTresor, zoneBouteille } from './tresor';
+import { HEURE_LIMITE, commandeDuJour, etatCommande, libelleCommande, majCommande } from './commandes';
+import { Exploration } from './exploration';
+import { OUVERTURE_AQUARIUM, Projets, construit, recetteAquarium } from './amenagements';
+import { Album } from './album';
+import { CHAMP_JEU, Viseur, appareilDe, cadrer, champPourZoom, developper, rangerPhoto, texteDefaut, type Cadrage, type SujetPhoto } from './photo';
 import { Autres } from './autres';
 import { Reseau, type EtatJoueur } from './reseau';
 import { Social, profilDe } from './social';
@@ -11,14 +18,14 @@ import { Atelier } from './trophees';
 import { Sons } from './audio';
 import { Tailleur, capaciteSac, poidsPorte, sacDe } from './clothes';
 import { Flotte, REGLAGES_BATEAUX, type Bateau } from './boats';
-import { ESPECES, especeParId, formaterPoids, prixDe, tailleDe, tirerPoisson } from './fish';
+import { ESPECES, especeParId, formaterArgent, formaterPoids, prixDe, tailleDe, tirerPoisson } from './fish';
 import { vignettePoisson } from './vignettes';
-import { longueurAffichee } from './fishmodel';
+import { creerPoisson, longueurAffichee } from './fishmodel';
 import { Gouttes, PostTraitement, Rides, Sillage, Vagues, Traces } from './effects';
 import { Equipement } from './equipment';
 import { LEURRES, attirance, leurreChoisi, nombreDeLeurres } from './lures';
 import { Peche } from './fishing';
-import { Entrees } from './input';
+import { Entrees, lettreTouche, quandClavierConnu, touchesMarche } from './input';
 import { Menus } from './menu';
 import { GrandeCarte } from './grandecarte';
 import { Carte } from './minimap';
@@ -28,11 +35,14 @@ import { statsCanne } from './rods';
 import {
   OPTIONS_DEFAUT,
   completerPartie,
+  ecrireImagesPhotos,
   ecrireOptions,
   ecrirePartie,
+  lireImagesPhotos,
   lireOptions,
   lirePartie,
   nouvellePartie,
+  pageDuJour,
   quitter,
   type Options,
   type Partie,
@@ -41,11 +51,12 @@ import { Bancs, porteeSonar, sonarDe } from './shoals';
 import { Boutique } from './shop';
 import { Restaurant } from './restaurant';
 import { Chantier } from './boatshop';
-import { BADGES_POUR_LE_PONTON, BADGE_BOUTIQUE, BADGE_TAILLEUR, aLeBadge, avancement, avantagesBadges, texteAvantage, verifierBadges } from './badges';
+import { BADGES_POUR_LE_PONTON, BADGE_BOUTIQUE, BADGE_EXPLORATION, BADGE_TAILLEUR, aLeBadge, avancement, avantagesBadges, texteAvantage, verifierBadges } from './badges';
 import { creerChapeau } from './player';
 import { Avions } from './avions';
 import { Drapeau } from './drapeau';
 import { Pelicans } from './pelicans';
+import { Faune } from './faune';
 import { assembler, boite, boule, cylindre } from './outils3d';
 import { AMBIANCE } from './shaders';
 import { Interface, el } from './ui';
@@ -54,7 +65,7 @@ import {
   DEPART,
   Monde,
   NOMS_ZONES,
-  OBSTACLES,
+  OBSTACLES, REGLAGES_DETAILS,
   PONTON,
   RAYON_RIVAGE,
   distanceIle,
@@ -64,10 +75,13 @@ import {
   CHANTIER,
   CONCOURS,
   ATELIER,
+  EXPLORATION,
+  PANNEAU_PROJETS,
   HAMAC,
   estMarchable,
   momentDeLaJournee,
   hauteurPlancher,
+  surPont,
   hauteurSol,
   presDeLEau,
   versLeLarge,
@@ -77,7 +91,7 @@ import {
   type Remous,
 } from './world';
 
-type Mode = 'menu' | 'jeu' | 'pause' | 'boutique' | 'inventaire' | 'equipement' | 'tailleur' | 'restaurant' | 'chantier' | 'carte' | 'joueurs' | 'atelier';
+type Mode = 'menu' | 'jeu' | 'pause' | 'boutique' | 'inventaire' | 'equipement' | 'tailleur' | 'restaurant' | 'chantier' | 'carte' | 'joueurs' | 'atelier' | 'exploration' | 'album' | 'projets';
 
 const INTERVALLE_SAUVEGARDE = 60; // secondes entre deux sauvegardes automatiques
 /** En multijoueur, la partie est confiée au serveur plus souvent (si la liaison tombe, on ne perd presque rien). */
@@ -85,7 +99,7 @@ const INTERVALLE_SAUVEGARDE_RESEAU = 20;
 
 const canvas = el<HTMLCanvasElement>('jeu');
 const rendu = new THREE.WebGLRenderer({ canvas, antialias: true });
-rendu.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+rendu.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // (réglé pour de bon dans redimensionner, selon les options)
 rendu.shadowMap.enabled = true;
 rendu.shadowMap.type = THREE.PCFSoftShadowMap;
 rendu.toneMapping = THREE.NeutralToneMapping;
@@ -103,7 +117,7 @@ const crabes = new Crabes(scene);
 const voilier = new Voilier(scene);
 const avions = new Avions(scene);
 const drapeau = new Drapeau(scene);
-const mouettes = new Mouettes(scene, monde.perchoirs);
+const mouettes = new Mouettes(scene, monde.perchoirs, 3);
 // Les marchands : les deux premiers derrière leur comptoir, le cuisinier à son étal devant le restaurant.
 const vendeurs = [
   new Vendeur(
@@ -164,10 +178,36 @@ const vendeurs = [
     0,
     { corps: assembler([boite(0x7a4f2a, 0.26, 0.3, 0.02, 0, 1.3, 0.125), boite(0x7a4f2a, 0.36, 0.5, 0.02, 0, 0.9, 0.14), boite(0x4a3424, 0.38, 0.04, 0.025, 0, 1.13, 0.142)]) },
   ),
+  // L'exploratrice de l'étal d'exploration : chemise kaki, bob, et son appareil photo en bandoulière.
+  new Vendeur(
+    scene,
+    EXPLORATION,
+    { peau: 0xc98f5e, haut: 0x8a9a5b, motif: 'uni', bas: 0x6b5b3e, cheveux: 0x5a3a1e, chaussures: 0x4a3424 },
+    0,
+    0.15,
+    0,
+    {
+      tete: creerChapeau('bob'),
+      corps: assembler([
+        boite(0x3d2b1f, 0.012, 0.34, 0.012, 0.06, 1.33, 0.118, 0, 0, 0.3),
+        boite(0x3d2b1f, 0.012, 0.34, 0.012, -0.06, 1.33, 0.118, 0, 0, -0.3),
+        boite(0x23262b, 0.13, 0.085, 0.05, 0, 1.15, 0.15),
+        cylindre(0x3a3f47, 0.032, 0.05, 0, 1.15, 0.19, Math.PI / 2, 0, 0),
+      ]),
+    },
+  ),
 ];
 let chapeauPorte = '';
 const flotte = new Flotte(scene);
 const entrees = new Entrees(canvas);
+// Les aides affichent les touches de ce clavier : ZQSD et A (l'appareil photo) en AZERTY, WASD et Q en QWERTY.
+const ecrireTouchesMarche = () => {
+  document.querySelectorAll('.touches-marche').forEach((s) => (s.textContent = touchesMarche()));
+  document.querySelectorAll('.touche-photo').forEach((s) => (s.textContent = lettreTouche('KeyQ')));
+  el('raccourci-photo').title = `Appareil photo (${lettreTouche('KeyQ')})`;
+};
+ecrireTouchesMarche();
+quandClavierConnu(ecrireTouchesMarche);
 const sons = new Sons();
 mouettes.surCri = () => sons.mouette();
 const ui = new Interface();
@@ -181,13 +221,48 @@ const post = new PostTraitement(rendu, scene, camera);
 const bancs = new Bancs();
 // Les pélicans, bien plus rares : ils plongent parfois sur un poisson du banc.
 const pelicans = new Pelicans(scene, monde.perchoirs, bancs);
+// Le reste de la faune : tortues, bernard-l'ermite, lézards, papillons, lucioles, le chat, les fous et les dauphins.
+const faune = new Faune(scene, monde, bancs);
+// Les événements : la tempête (pluie, foudre), et la chasse au trésor (bouteille à la mer, trous, coffre).
+const tempete = new Tempete(scene, sons);
+const tresors = new Tresors(scene);
+/** Une gerbe d'eau faite par un animal (on l'entend si elle est assez près). */
+const eclabousser = (x: number, z: number, force: number) => {
+  gouttes.gerbe(x, z, force);
+  rides.deposer(x, z, 0.7 * force, 2);
+  // (Pas de son pour le moment : aucun de ceux qu'on a ne convient aux dauphins.)
+};
+/** Un oiseau plonge dans l'eau : le « plouf » enregistré, de moins en moins fort avec la distance (`portee` : où on ne l'entend plus). */
+const plongeonOiseau = (x: number, z: number, taille: number, portee: number) => {
+  if (mode !== 'jeu') return;
+  const ou = bateau ?? joueur;
+  const loin = Math.hypot(x - ou.x, z - ou.z);
+  if (loin < portee) sons.sautPoisson(taille, 1 - 0.75 * (loin / portee));
+};
+faune.fous.surPlongeon = (x, z) => {
+  gouttes.gerbe(x, z, 1.3);
+  rides.deposer(x, z, 0.7 * 1.3, 2);
+  plongeonOiseau(x, z, 1.2, 60);
+};
+faune.dauphins.surEclaboussure = eclabousser;
+faune.perroquet.surCri = (force) => {
+  if (mode === 'jeu') sons.perroquet(force);
+};
+faune.perroquet.surPassage = () => {
+  if (mode === 'jeu') sons.perroquetPasse();
+};
+faune.chat.surMiaou = () => {
+  if (mode !== 'jeu') return;
+  ui.toast('Le chat du village a senti ton poisson : il te suit partout !', '', { icone: '🐈' });
+  // (Il ronronne une fois, au moment où il se met à te suivre.)
+  sons.ronron();
+};
 pelicans.surPlongeon = (x, z, pris) => {
   gouttes.gerbe(x, z, 1.7);
   rides.deposer(x, z, 1.2, 2.2);
   if (mode !== 'jeu') return;
-  const ou = bateau ?? joueur;
-  const loin = Math.hypot(x - ou.x, z - ou.z);
-  if (loin < 90) sons.plouf();
+  // (Un gros oiseau : le son est joué un peu plus grave.)
+  plongeonOiseau(x, z, 2.2, 90);
   // S'il a pêché tout près du bouchon, on le fait remarquer au pêcheur.
   const appat = peche.actif ? peche.positionAppat : null;
   if (pris && appat && Math.hypot(x - appat.x, z - appat.z) < 14) {
@@ -198,9 +273,26 @@ bancs.coins = monde.remous;
 const carte = new Carte(el<HTMLCanvasElement>('carte-toile'), bancs);
 const grandeCarte = new GrandeCarte(bancs);
 const aquarium = new Aquarium(scene, bancs);
+/** Le dernier « bip » du sonar (en millisecondes) : il ne sonne que de temps en temps, pas à chaque onde. */
+let dernierBip = -Infinity;
+const ECART_BIPS = 20000;
 carte.surEcho = () => {
   // Seul un vrai sonar fait « bip » ; à l'œil nu, on voit juste les poissons sur la carte.
-  if (partie && mode === 'jeu' && sonarDe(partie).bip) sons.echo();
+  if (!partie || mode !== 'jeu' || !sonarDe(partie).bip) return;
+  const maintenant = performance.now();
+  if (maintenant - dernierBip < ECART_BIPS) return;
+  dernierBip = maintenant;
+  sons.echo();
+};
+/** La dernière alerte « poisson secret » (une par minute au plus, même s'il y en a plusieurs dans les parages). */
+let derniereAlerteSecret = -Infinity;
+carte.surSecret = (individu) => {
+  if (!partie || mode !== 'jeu') return;
+  const maintenant = performance.now();
+  if (maintenant - derniereAlerteSecret < 60000) return;
+  derniereAlerteSecret = maintenant;
+  sons.echo();
+  ui.toast(`Ton sonar des abysses repère un poisson secret ! Il brille en doré sur la carte (${formaterPoids(individu.poids)} environ).`, 'succes', { icone: '📡' });
 };
 monde.poissonVers = (x, z, rayon) => bancs.unPoissonVers(x, z, rayon);
 monde.surEclaboussure =(x, z) => gouttes.gerbe(x, z, 0.9);
@@ -210,6 +302,14 @@ let partie: Partie | null = null;
 let emplacement = 1;
 let mode: Mode = 'menu';
 let bateau: Bateau | null = null;
+/** Le compte des oiseaux au-dessus du joueur, refait deux fois par seconde (pour la rumeur des mouettes). */
+let chronoMouettes = 0;
+let oiseauxProches = 0;
+const _oiseau = new THREE.Vector3();
+/** Temps avant de regarder de nouveau si le bateau passe au-dessus de poissons. */
+let chronoEffroi = 0;
+/** Mètres parcourus dans l'eau depuis la dernière vaguelette du sillage du marcheur. */
+let cheminDansLEau = 0;
 let chronoSauvegarde = 0;
 let momentPause = 0;
 let dernierAvertissement = -10;
@@ -236,6 +336,11 @@ const peche = new Peche({
   },
   surEquipement: () => rafraichirAffichage(),
   surCapture: (espece, poids, prix, nouveau, record) => {
+    // Le carnet du jour : une prise de plus, comptée par rareté.
+    if (partie) {
+      const page = pageDuJour(partie);
+      page.prises[espece.rarete] = (page.prises[espece.rarete] ?? 0) + 1;
+    }
     if (enReseau) reseau.annoncerPrise(espece.id, poids, prix, nouveau, record);
   },
   surFuite: (id, echelle, x, y, z, cap, loinX, loinZ) => aquarium.fuir(id, echelle, x, y, z, cap, loinX, loinZ),
@@ -291,13 +396,200 @@ const chantier = new Chantier({
   },
 });
 
+const exploration = new Exploration({
+  partie: () => partie!,
+  sons,
+  surChangement: () => {
+    rafraichirAffichage();
+    void sauvegarder(true);
+  },
+  surFermeture: () => {
+    mode = 'jeu';
+    entrees.verrouiller();
+  },
+});
+
+// Les projets de l'île : on les finance au panneau du village, et ils sont bâtis aussitôt.
+const projets = new Projets({
+  partie: () => partie!,
+  sons,
+  surConstruction: (a) => {
+    appliquerVillage();
+    rafraichirAffichage();
+    void sauvegarder(true);
+    sons.badge();
+    ui.annonce(a.icone, 'Nouveau sur l’île !', a.nom, a.effet);
+  },
+  surFermeture: () => {
+    mode = 'jeu';
+    entrees.verrouiller();
+  },
+});
+
+// ---------- La photo animalière : le viseur (touche Q en QWERTY, A en AZERTY) et l'album (touche L) ----------
+
+/** Les images de l'album (une par animal), rangées à part de la partie. */
+let imagesPhotos: Record<string, string> = {};
+/** Sous quel nom les images de l'album sont rangées : l'emplacement de la partie, ou le serveur en multijoueur. */
+const cleAlbum = () =>
+  enReseau
+    ? `r-${
+        reseau.nomServeur
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .slice(0, 20) || 'serveur'
+      }`
+    : String(emplacement);
+const viseur = new Viseur();
+const album = new Album({
+  partie: () => partie!,
+  images: () => imagesPhotos,
+  sons,
+  surFermeture: () => {
+    mode = 'jeu';
+    entrees.verrouiller();
+  },
+});
+/**
+ * Le mode photo en cours : `repos`, secondes avant de pouvoir redéclencher ; `visee`, secondes avant de revérifier
+ * que rien ne cache l'animal visé ; `masque`, l'animal qu'on sait caché ; `prise`, la photo réussie à développer
+ * dès que l'image est dessinée.
+ */
+let photo: { repos: number; visee: number; masque: unknown; prise: Cadrage | null } | null = null;
+/** Ce que la molette a tourné depuis la dernière image (elle règle le zoom de l'appareil). */
+let molette = 0;
+window.addEventListener(
+  'wheel',
+  (e) => {
+    if (photo && mode === 'jeu') molette += e.deltaY;
+  },
+  { passive: true },
+);
+const sujetsPhoto: SujetPhoto[] = [];
+
+function ouvrirPhoto(): void {
+  const appareil = appareilDe(partie!);
+  if (!appareil) {
+    sons.refus();
+    ui.toast('Il te faut un appareil photo pour photographier les animaux : l’étal d’exploration du village en vend.', 'erreur', { icone: '📷' });
+    return;
+  }
+  photo = { repos: 0.3, visee: 0, masque: null, prise: null };
+  molette = 0;
+  viseur.ouvrir(appareil);
+  // On regarde par l'objectif : on ne voit plus son personnage.
+  if (joueur.canneSortie) joueur.sortirCanne(false, true);
+  joueur.perso.groupe.visible = false;
+  ui.indice(null);
+  sons.bouton();
+}
+
+function fermerPhoto(): void {
+  if (!photo) return;
+  photo = null;
+  viseur.fermer();
+  joueur.perso.groupe.visible = true;
+  joueur.tangage = Math.min(0.35, Math.max(-1.25, joueur.tangage));
+  camera.fov = CHAMP_JEU;
+  camera.updateProjectionMatrix();
+}
+
+function ouvrirAlbum(): void {
+  fermerPhoto();
+  mode = 'album';
+  ui.indice(null);
+  entrees.liberer();
+  entrees.relacher();
+  album.ouvrir();
+}
+
+/** À chaque image du mode photo : la caméra est à l'œil du photographe, le viseur cherche un animal, un clic déclenche. */
+function majPhoto(dt: number): void {
+  const p = partie!;
+  const etat = photo!;
+  // L'œil du photographe : debout sur la plage, ou assis dans son bateau.
+  const corps = joueur.perso.groupe.position;
+  camera.position.set(corps.x, corps.y + (bateau ? 1.2 : 1.55), corps.z);
+  camera.rotation.set(joueur.tangage, joueur.lacet, 0, 'YXZ');
+  if (molette) viseur.zoomer(Math.exp(-molette * 0.0016));
+  molette = 0;
+  const champ = champPourZoom(viseur.zoom);
+  camera.fov += (champ - camera.fov) * Math.min(1, dt * 14);
+  camera.updateProjectionMatrix();
+
+  sujetsPhoto.length = 0;
+  faune.sujets(sujetsPhoto);
+  for (const m of mouettes.liste) sujetsPhoto.push({ animal: 'mouette', objet: m.oiseau });
+  for (const r of monde.remous) for (const o of r.mouettes) sujetsPhoto.push({ animal: 'mouette', objet: o });
+  for (const pel of pelicans.liste) sujetsPhoto.push({ animal: 'pelican', objet: pel.oiseau });
+  for (const c of crabes.liste) sujetsPhoto.push({ animal: 'crabe', objet: c.groupe });
+
+  etat.repos -= dt;
+  etat.visee -= dt;
+  const declenche = entrees.clic && etat.repos <= 0;
+  // (Vérifier que rien ne cache l'animal coûte plus cher : cinq fois par seconde, et au moment du déclic.)
+  const complet = declenche || etat.visee <= 0;
+  const cadrage = cadrer(scene, camera, sujetsPhoto, window.innerWidth, window.innerHeight, complet, hauteurTerrain);
+  const cible = cadrage ? (cadrage.sujet.objet ?? cadrage.sujet.animal) : null;
+  if (complet) {
+    etat.visee = 0.2;
+    etat.masque = cadrage?.defaut === 'cache' ? cible : null;
+  } else if (cadrage && !cadrage.defaut && etat.masque === cible) {
+    cadrage.defaut = 'cache';
+    cadrage.etoiles = 0;
+  }
+  viseur.maj(dt, cadrage, cadrage ? (p.photos[cadrage.animal.id]?.etoiles ?? 0) : 0);
+
+  if (declenche) {
+    etat.repos = 0.9;
+    sons.appareilPhoto();
+    viseur.declencher();
+    if (!cadrage) ui.toast('Photo ratée : aucun animal dans le cadre.', '', { icone: '📷' });
+    else if (cadrage.defaut) ui.toast(`Photo ratée : ${texteDefaut(cadrage.defaut)}.`, 'erreur', { icone: '📷' });
+    else etat.prise = cadrage;
+    return;
+  }
+  if (entrees.appuyePosition('KeyQ') || entrees.clicDroit) fermerPhoto();
+  else if (entrees.appuye('KeyL')) ouvrirAlbum();
+  else if (entrees.appuye('KeyM')) {
+    fermerPhoto();
+    ouvrirCarte();
+  }
+}
+
+/** Juste après le dessin de l'image : la photo réussie est recopiée depuis l'écran, puis rangée dans l'album. */
+function developperPhoto(): void {
+  const p = partie;
+  const prise = photo?.prise;
+  if (!p || !photo || !prise) return;
+  photo.prise = null;
+  const image = developper(canvas);
+  const deja = p.photos[prise.animal.id]?.etoiles ?? 0;
+  const resultat = rangerPhoto(p, prise.animal, prise.etoiles);
+  if (resultat.mieux) {
+    imagesPhotos[prise.animal.id] = image;
+    void ecrireImagesPhotos(cleAlbum(), imagesPhotos);
+    sons.piece();
+    viseur.montrerTirage(image, prise.animal, prise.etoiles, `${resultat.premiere ? 'Nouvel animal dans ton album !' : 'Ta meilleure photo de cet animal !'} +${formaterArgent(resultat.gain)} pièces`);
+    rafraichirAffichage();
+    void sauvegarder(true);
+  } else {
+    viseur.montrerTirage(image, prise.animal, prise.etoiles, deja > prise.etoiles ? 'Ton album en a déjà une meilleure.' : 'Ton album en a déjà une aussi bonne.');
+  }
+}
+
 // ---------- Le village s'ouvre peu à peu ----------
 
 /** Ce qui est ouvert dans le village : la boutique et le tailleur dépendent d'un badge, le ponton du vendeur de bateaux. */
-function etatVillage(): { boutique: boolean; tailleur: boolean; ponton: boolean } {
+function etatVillage(): { boutique: boolean; tailleur: boolean; ponton: boolean; exploration: boolean } {
   // (Derrière le menu, sans partie en cours, tout est ouvert.)
-  if (!partie) return { boutique: true, tailleur: true, ponton: true };
-  return { boutique: aLeBadge(partie, BADGE_BOUTIQUE), tailleur: aLeBadge(partie, BADGE_TAILLEUR), ponton: partie.pontonOuvert };
+  if (!partie) return { boutique: true, tailleur: true, ponton: true, exploration: true };
+  return {
+    boutique: aLeBadge(partie, BADGE_BOUTIQUE),
+    tailleur: aLeBadge(partie, BADGE_TAILLEUR),
+    ponton: partie.pontonOuvert,
+    exploration: aLeBadge(partie, BADGE_EXPLORATION),
+  };
 }
 
 function appliquerVillage(): void {
@@ -306,6 +598,9 @@ function appliquerVillage(): void {
   // Les marchands ne sont derrière leur comptoir que si leur boutique est ouverte.
   vendeurs[0].visible = ouvert.boutique;
   vendeurs[1].visible = ouvert.tailleur;
+  vendeurs[6].visible = ouvert.exploration;
+  // Les projets de l'île déjà financés : le phare, l'aquarium, le grand ponton.
+  monde.amenager({ phare: construit(partie, 'phare'), aquarium: construit(partie, 'aquarium'), grandPonton: construit(partie, 'grand-ponton') });
 }
 
 /** Décerne les badges mérités. `silencieux` : au chargement d'une partie, sans annonce. */
@@ -621,6 +916,7 @@ const menus = new Menus(
     optionsChangees: (o) => {
       sons.definirVolume(o.volume);
       sons.definirVolumeMusique(o.volumeMusique);
+      appliquerGraphismes();
       void ecrireOptions(o);
     },
     son: () => {
@@ -657,10 +953,271 @@ function rafraichirAffichage(): void {
   );
   const sonar = sonarDe(partie);
   el('carte-sonar').textContent = `${sonar.icone} ${sonar.nom} · ${porteeSonar(partie)} m`;
+  el('raccourci-creuser').classList.toggle('cache', !aLaPelle(partie));
+  const appareil = appareilDe(partie);
+  el('raccourci-photo').classList.toggle('cache', !appareil);
+  el('raccourci-album').classList.toggle('cache', !appareil && !Object.keys(partie.photos).length);
+  afficherEvenements();
+}
+
+// ---------- Les événements : tempête, bouteilles à la mer, commandes du chef ----------
+
+/** Les lignes affichées sous les raccourcis : ce qui se passe en ce moment sur l'île. */
+function afficherEvenements(): void {
+  const p = partie;
+  if (!p) {
+    ui.evenements([]);
+    return;
+  }
+  const lignes: Parameters<Interface['evenements']>[0] = [];
+  if (tempete.active) lignes.push({ icone: '⛈️', texte: 'Tempête ! Les gros poissons mordent bien mieux, mais le vent pousse les bateaux.', ton: 'alerte' });
+  const commande = commandeDuJour(p);
+  if (commande && etatCommande(p) === 'en-cours') {
+    lignes.push({ icone: '👨‍🍳', texte: `Le chef veut ${libelleCommande(commande)} avant ${HEURE_LIMITE} h (${commande.livres}/${commande.nombre}) · prime 🪙 ${formaterArgent(commande.prime)}` });
+  }
+  const t = p.tresor;
+  if (t.bouteille) lignes.push({ icone: '🍾', texte: 'Une bouteille s’est échouée sur la plage : cherche-la sur ta carte (M).', ton: 'bon' });
+  if (t.morceaux >= MORCEAUX) {
+    lignes.push({
+      icone: '🗺️',
+      texte: aLaPelle(p) ? 'Carte au trésor complète : va creuser (F) à la croix de ta carte (M).' : 'Carte au trésor complète ! Il te faut une pelle (étal d’exploration) pour creuser à la croix.',
+      ton: 'bon',
+    });
+  } else if (t.morceaux > 0) {
+    lignes.push({ icone: '🗺️', texte: `Carte au trésor : ${t.morceaux} morceau${t.morceaux > 1 ? 'x' : ''} sur ${MORCEAUX}. Ta carte (M) montre où chercher.` });
+  }
+  ui.evenements(lignes);
+}
+
+/** Secondes avant le prochain coup d'œil aux événements (une bouteille qui arrive, le chef qui passe commande). */
+let chronoEvenements = 0;
+
+/** Une fois par seconde : la mer apporte-t-elle une bouteille ? le chef passe-t-il commande ? */
+function majEvenements(): void {
+  const p = partie!;
+  if (majBouteille(p)) {
+    ui.toast('Une bouteille s’est échouée sur la plage ! Ta carte (M) montre où chercher : ouvre l’œil au bord de l’eau.', 'succes', { icone: '🍾' });
+    void sauvegarder(true);
+  }
+  if (majCommande(p)) {
+    const c = p.commande!;
+    ui.toast(`Le chef du restaurant passe commande : ${libelleCommande(c)}, à livrer avant ${HEURE_LIMITE} h. Prime : ${formaterArgent(c.prime)} pièces.`, '', { image: vignettePoisson(c.espece) });
+  }
+  afficherEvenements();
+}
+
+tempete.surDebut = () => {
+  if (partie && mode !== 'menu') ui.toast('La tempête se lève ! En mer, le vent pousse les bateaux… mais les gros poissons montent chasser.', 'erreur', { icone: '⛈️' });
+  afficherEvenements();
+};
+tempete.surFin = () => {
+  if (partie && mode !== 'menu') ui.toast('La tempête s’éloigne : le ciel se dégage.', 'succes', { icone: '🌤️' });
+  afficherEvenements();
+};
+
+/** Le ramassage de la bouteille en cours : `t` secondes écoulées. */
+let ramassage: { t: number } | null = null;
+const DUREE_RAMASSAGE = 1.9;
+
+/** Il se tourne vers la bouteille, se baisse, la prend, la regarde : c'est à la fin qu'on lit le message. */
+function commencerRamassage(): void {
+  const b = partie!.tresor.bouteille;
+  if (!b || ramassage) return;
+  joueur.sortirCanne(false, true);
+  const cap = Math.atan2(b.x - joueur.x, b.z - joueur.z);
+  // (Il s'approche pour l'avoir juste devant le pied, et se tourne vers elle. La caméra se place derrière lui :
+  // `placer` prend la direction de la caméra, qui regarde à l'opposé du visage.)
+  const recul = 0.55;
+  joueur.placer(b.x - Math.sin(cap) * recul, b.z - Math.cos(cap) * recul, cap - Math.PI);
+  joueur.angle = cap;
+  ramassage = { t: 0 };
+  ui.indice(null);
+}
+
+function majRamassage(dt: number): void {
+  const r = ramassage!;
+  r.t += dt;
+  joueur.tournerCamera(entrees, options.sensibilite);
+  const k = Math.min(1, r.t / DUREE_RAMASSAGE);
+  const { main, penche } = joueur.ramasser(k);
+  // La bouteille reste sur le sable tant que la main ne l'a pas prise, puis elle la suit.
+  if (k > 0.4) tresors.tenirBouteille(main, penche);
+  joueur.placerCamera(camera, joueur.x, joueur.y + 1.6, joueur.z, 6.5);
+  monde.suivreOmbres(joueur.x, joueur.z);
+  if (k < 1) return;
+  ramassage = null;
+  tresors.tenirBouteille(null);
+  joueur.finirDeCreuser();
+  ramasserLaBouteille();
+}
+
+/** Le joueur ramasse la bouteille : un morceau de carte de plus. */
+function ramasserLaBouteille(): void {
+  const p = partie!;
+  const morceaux = ramasserBouteille(p);
+  sons.bouteille();
+  if (morceaux >= MORCEAUX) {
+    ui.toast(
+      aLaPelle(p)
+        ? 'Le dernier morceau ! La carte est complète : une croix marque le trésor sur ta carte (M). Va creuser (F) !'
+        : 'Le dernier morceau ! Une croix marque le trésor sur ta carte (M). Il te faut une pelle pour creuser : l’étal d’exploration du village en vend.',
+      'succes',
+      { icone: '🗺️' },
+    );
+  } else if (morceaux === 1) {
+    ui.toast('Dans la bouteille, un morceau de carte au trésor (1 sur 3) ! Ta carte (M) montre la zone où chercher. La mer apportera d’autres bouteilles.', 'succes', { icone: '🗺️' });
+  } else {
+    ui.toast(`Encore un morceau de carte (${morceaux} sur ${MORCEAUX}) : la zone se resserre sur ta carte (M).`, 'succes', { icone: '🗺️' });
+  }
+  rafraichirAffichage();
+  void sauvegarder(true);
+}
+
+/** Le coup de pelle en cours : `t` secondes écoulées, le point où l'on creuse, et les coups déjà donnés. */
+let fouille: { t: number; x: number; z: number; coups: number; jets: number } | null = null;
+const DUREE_FOUILLE = 1.7;
+
+function commencerFouille(): void {
+  const p = partie!;
+  if (!aLaPelle(p)) {
+    ui.toast('Il te faut une pelle pour creuser : l’étal d’exploration du village en vend.', 'erreur', { icone: '⛏️' });
+    return;
+  }
+  // On creuse juste devant ses pieds.
+  const x = joueur.x + Math.sin(joueur.angle) * 0.75;
+  const z = joueur.z + Math.cos(joueur.angle) * 0.75;
+  if (!joueur.auSol || !peutCreuser(x, z) || !peutCreuser(joueur.x, joueur.z)) {
+    ui.toast('Impossible de creuser ici : il faut de la terre ou du sable sous la pelle.', 'erreur', { icone: '⛏️' });
+    return;
+  }
+  if (tresors.dejaCreuse(x, z)) {
+    ui.toast('Tu as déjà creusé ici. Essaie un peu plus loin !', '', { icone: '⛏️' });
+    return;
+  }
+  joueur.sortirCanne(false, true);
+  fouille = { t: 0, x, z, coups: 0, jets: 0 };
+  ui.indice(null);
+}
+
+/** Deux coups de pelle, puis on voit ce qu'il y avait là-dessous. */
+function majFouille(dt: number): void {
+  const f = fouille!;
+  const p = partie!;
+  f.t += dt;
+  joueur.tournerCamera(entrees, options.sensibilite);
+  const k = Math.min(1, f.t / DUREE_FOUILLE);
+  joueur.creuser(k);
+  // La pelle s'enfonce au premier tiers de chaque coup : c'est là qu'on l'entend, et que le trou apparaît.
+  const coups = k >= 0.68 ? 2 : k >= 0.18 ? 1 : 0;
+  if (coups > f.coups) {
+    f.coups = coups;
+    sons.pelle();
+    if (coups === 1) tresors.trou(f.x, f.z, joueur.angle);
+  }
+  // Vers la fin de chaque coup, elle jette sa pelletée : le sable part du fer, vers la gauche du personnage.
+  const jets = k >= 0.9 ? 2 : k >= 0.4 ? 1 : 0;
+  if (jets > f.jets) {
+    f.jets = jets;
+    const fer = joueur.pointePelle;
+    tresors.jeterSable(fer.x, fer.y, fer.z, joueur.angle - 1.75);
+  }
+  joueur.placerCamera(camera, joueur.x, joueur.y + 1.6, joueur.z, 6.5);
+  monde.suivreOmbres(joueur.x, joueur.z);
+  if (k < 1) return;
+  fouille = null;
+  joueur.finirDeCreuser();
+  const trouve = fouiller(p, joueur.x, joueur.z);
+  if (trouve.type === 'tresor') {
+    // Le coffre sort du sable, fermé, le devant tourné vers le joueur : à lui de l'ouvrir.
+    tresors.sortirCoffre(f.x, f.z, Math.atan2(joueur.x - f.x, joueur.z - f.z), trouve.taille);
+    coffre = { x: f.x, z: f.z, taille: trouve.taille, butin: trouve.butin };
+    sons.pelle();
+    ui.toast('Un coffre ! Appuie sur E pour l’ouvrir.', 'succes', { icone: '💰' });
+  } else if (trouve.type === 'ver') {
+    sons.touche();
+    ui.toast('Un ver de terre ! Voilà un appât gratuit (touche R pour le monter sur ta ligne).', 'succes', { icone: '🪱' });
+  } else {
+    ui.toast(trouve.indice, '', { icone: '⛏️' });
+  }
+  rafraichirAffichage();
+  if (trouve.type !== 'rien') void sauvegarder(true);
+}
+
+/** Le coffre déterré qui attend qu'on l'ouvre (et ce qu'il contient). */
+let coffre: { x: number; z: number; taille: number; butin: Butin } | null = null;
+/** L'ouverture du coffre en cours : `t` secondes écoulées, et si l'on a déjà annoncé le butin. */
+let ouverture: { t: number; annonce: boolean; son: boolean } | null = null;
+const DUREE_OUVERTURE = 3.6;
+const _bord = new THREE.Vector3();
+
+/** Il se place face au coffre, à la bonne distance pour l'ouvrir un genou à terre. */
+function commencerOuverture(): void {
+  const c = coffre;
+  if (!c || ouverture) return;
+  joueur.sortirCanne(false, true);
+  const cap = Math.atan2(c.x - joueur.x, c.z - joueur.z);
+  // (Le genou avancé ne doit pas toucher le coffre : plus il est gros, plus on se tient loin.)
+  const recul = 0.5 + 0.33 * c.taille;
+  joueur.placer(c.x - Math.sin(cap) * recul, c.z - Math.cos(cap) * recul, cap - Math.PI);
+  joueur.angle = cap;
+  ouverture = { t: 0, annonce: false, son: false };
+  ui.indice(null);
+}
+
+function majOuverture(dt: number): void {
+  const o = ouverture!;
+  const c = coffre!;
+  o.t += dt;
+  joueur.tournerCamera(entrees, options.sensibilite);
+  const k = Math.min(1, o.t / DUREE_OUVERTURE);
+  const { ouvert } = joueur.ouvrirCoffre(k, tresors.bordCouvercle(_bord));
+  tresors.souleverCouvercle(ouvert);
+  if (ouvert > 0.05 && !o.son) {
+    o.son = true;
+    sons.coffre();
+  }
+  // Le couvercle grand ouvert, on découvre le trésor : c'est là qu'il passe dans la partie.
+  if (ouvert > 0.85 && !o.annonce) {
+    o.annonce = true;
+    const p = partie!;
+    ouvrirTresor(p, c.butin);
+    const lot = c.butin.leurre ? ` et ${c.butin.leurre.nombre} × ${c.butin.leurre.nom}` : '';
+    ui.annonce('💰', 'Trésor déterré !', `${formaterArgent(c.butin.pieces)} pièces d’or`, `Dans le coffre : 🪙 ${formaterArgent(c.butin.pieces)}${lot}. La mer apportera d’autres bouteilles…`);
+    rafraichirAffichage();
+    void sauvegarder(true);
+  }
+  joueur.placerCamera(camera, joueur.x, joueur.y + 1.6, joueur.z, 6.5);
+  monde.suivreOmbres(joueur.x, joueur.z);
+  if (k < 1) return;
+  ouverture = null;
+  coffre = null;
+  joueur.finirDeCreuser();
+}
+
+/** On quitte la partie (ou on en charge une autre) : le coffre qui attendait disparaît, sans rien donner. */
+function oublierCoffre(): void {
+  if (ouverture) joueur.finirDeCreuser();
+  ouverture = null;
+  coffre = null;
+  tresors.cacherCoffre();
 }
 
 function lancerPartie(): void {
   const p = partie!;
+  oublierCoffre();
+  fermerPhoto();
+  // Les images de l'album sont rangées à part : on les retrouve (celles des photos que cette partie connaît).
+  imagesPhotos = {};
+  {
+    const cle = cleAlbum();
+    void lireImagesPhotos(cle).then((images) => {
+      if (partie !== p || cleAlbum() !== cle) return;
+      for (const [id, image] of Object.entries(images)) if (p.photos[id] && !imagesPhotos[id]) imagesPhotos[id] = image;
+    });
+  }
+  // (Le carnet repart de là où en est cette partie : ni chemin ni gains fantômes au chargement.)
+  carnetPlace = null;
+  carnetArgent = p.argent;
   bateau = null;
   flotte.synchroniser(p.bateaux);
   flotte.amarrerTout();
@@ -701,6 +1258,9 @@ function lancerPartie(): void {
   menus.cacher();
   mode = 'jeu';
   chronoSauvegarde = 0;
+  // (Les premiers événements attendent quelques secondes : on laisse lire le message de bienvenue.)
+  chronoEvenements = 6;
+  fouille = null;
   entrees.verrouiller();
   sons.reveiller();
   ui.toast(`Bienvenue, ${p.nom} ! Va au bord de l’eau et appuie sur E pour pêcher. Le village s’ouvrira à mesure que tu gagneras des badges de pêcheur (touche I).`);
@@ -746,11 +1306,26 @@ function versMenu(): void {
     mode = 'menu';
     social.fermer();
   }
+  fermerPhoto();
+  if (album.ouvert) {
+    mode = 'menu';
+    album.fermer();
+  }
   quitterReseau();
   partie = null;
+  imagesPhotos = {};
   interieur.maj(null);
   sieste = null;
   transfert = null;
+  if (fouille) joueur.finirDeCreuser();
+  oublierCoffre();
+  if (ramassage) {
+    ramassage = null;
+    tresors.tenirBouteille(null);
+    joueur.finirDeCreuser();
+  }
+  fouille = null;
+  ui.evenements([]);
   el('sommeil').classList.remove('actif');
   appliquerVillage();
   bateau = null;
@@ -812,6 +1387,22 @@ function ouvrirRestaurant(): void {
   entrees.liberer();
   entrees.relacher();
   restaurant.ouvrir();
+}
+
+function ouvrirProjets(): void {
+  mode = 'projets';
+  ui.indice(null);
+  entrees.liberer();
+  entrees.relacher();
+  projets.ouvrir();
+}
+
+function ouvrirExploration(): void {
+  mode = 'exploration';
+  ui.indice(null);
+  entrees.liberer();
+  entrees.relacher();
+  exploration.ouvrir();
 }
 
 function ouvrirAtelier(): void {
@@ -912,7 +1503,11 @@ window.addEventListener('keydown', (e) => {
   else if (mode === 'chantier') chantier.fermer();
   else if (mode === 'joueurs') social.fermer();
   else if (mode === 'atelier') atelier.fermer();
-  else menus.retour();
+  else if (mode === 'exploration') exploration.fermer();
+  else if (mode === 'projets') projets.fermer();
+  else if (mode === 'album') {
+    if (!album.retour()) album.fermer();
+  } else menus.retour();
 });
 
 // Clic droit dans un menu ou une boutique : on revient en arrière, comme avec Échap.
@@ -930,7 +1525,11 @@ window.addEventListener('contextmenu', (e) => {
   else if (mode === 'chantier') chantier.fermer();
   else if (mode === 'joueurs') social.fermer();
   else if (mode === 'atelier') atelier.fermer();
-  else if (mode === 'menu') menus.retour();
+  else if (mode === 'exploration') exploration.fermer();
+  else if (mode === 'projets') projets.fermer();
+  else if (mode === 'album') {
+    if (!album.retour()) album.fermer();
+  } else if (mode === 'menu') menus.retour();
 });
 
 window.addEventListener('pointerdown', () => sons.reveiller());
@@ -941,7 +1540,11 @@ el('raccourcis').addEventListener('click', (e) => {
   const bouton = (e.target as HTMLElement).closest<HTMLElement>('[data-raccourci]');
   if (!bouton || mode !== 'jeu' || !partie || pecheEnAttente) return;
   const lequel = bouton.dataset.raccourci;
+  if (photo) return;
   if (lequel === 'carte') ouvrirCarte();
+  else if (lequel === 'album') ouvrirAlbum();
+  else if (lequel === 'photo' && !peche.actif && !transfert && !sieste && !fouille && !ouverture && !ramassage) ouvrirPhoto();
+  else if (lequel === 'creuser' && !peche.actif && !bateau && !transfert && !sieste && !fouille && !ouverture && !ramassage) commencerFouille();
   else if (lequel === 'inventaire') ouvrirInventaire();
   else if (lequel === 'joueurs' && enReseau && (!peche.actif || peche.peutChangerEquipement)) ouvrirJoueurs();
   else if (lequel === 'equipement' && (!peche.actif || peche.peutChangerEquipement)) ouvrirEquipement();
@@ -1049,7 +1652,7 @@ function majTransfert(dt: number): [number, number] {
     if (tr.monte) {
       bateau = b;
       joueur.lacet = b.angle + Math.PI;
-      ui.toast('ZQSD pour naviguer. E près du ponton ou de la plage pour descendre.');
+      ui.toast(`${touchesMarche()} pour naviguer. E près du ponton ou de la plage pour descendre.`);
     } else {
       joueur.placer(tr.terre.x, tr.terre.z, joueur.lacet);
       // Les pieds dans l'eau, la réception éclabousse.
@@ -1158,10 +1761,19 @@ function interactions(): void {
     ouvrirJoueurs();
     return;
   }
+  // L'appareil photo (à pied comme en bateau) et l'album.
+  if (entrees.appuyePosition('KeyQ')) {
+    ouvrirPhoto();
+    return;
+  }
+  if (entrees.appuye('KeyL')) {
+    ouvrirAlbum();
+    return;
+  }
 
   if (bateau) {
     const sortie = bateau.pointDeDescente();
-    ui.indice(sortie ? 'E ou clic droit : descendre du bateau · Clic : pêcher' : 'E ou clic : pêcher · ZQSD : naviguer');
+    ui.indice(sortie ? 'E ou clic droit : descendre du bateau · Clic : pêcher' : `E ou clic : pêcher · ${touchesMarche()} : naviguer`);
     if (sortie && entrees.clicDroit) {
       commencerTransfert(bateau, false, sortie.x, sortie.z);
     } else if (entrees.appuye('KeyE')) {
@@ -1182,11 +1794,24 @@ function interactions(): void {
   const presChantier = Math.hypot(joueur.x - CHANTIER.x, joueur.z - CHANTIER.z) < CHANTIER.rayon + 3;
   const presAtelier = Math.hypot(joueur.x - ATELIER.x, joueur.z - ATELIER.z) < ATELIER.rayon + 3;
   const presConcours = Math.hypot(joueur.x - CONCOURS.x, joueur.z - CONCOURS.z) < CONCOURS.rayon + 2.2;
+  const presExploration = Math.hypot(joueur.x - EXPLORATION.x, joueur.z - EXPLORATION.z) < EXPLORATION.rayon + 2.6;
+  const presProjets = Math.hypot(joueur.x - PANNEAU_PROJETS.x, joueur.z - PANNEAU_PROJETS.z) < 2.4;
   const village = etatVillage();
   // Devant la barrière du ponton, tant qu'elle est fermée.
   const devantBarriere = !village.ponton && Math.hypot(joueur.x - PONTON.x, joueur.z - PONTON.z1) < 3.2;
   const amarre = flotte.plusProche(joueur.x, joueur.z);
   const eau = presDeLEau(joueur.x, joueur.z);
+  // La chasse au trésor : la bouteille à ramasser, et la croix de la carte quand elle est complète.
+  const tresor = partie!.tresor;
+  const presBouteille = !!tresor.bouteille && Math.hypot(joueur.x - tresor.bouteille.x, joueur.z - tresor.bouteille.z) < PORTEE_BOUTEILLE;
+  const presCroix = tresor.morceaux >= MORCEAUX && !!tresor.lieu && Math.hypot(joueur.x - tresor.lieu.x, joueur.z - tresor.lieu.z) < 4.5;
+  const presCoffre = !!coffre && Math.hypot(joueur.x - coffre.x, joueur.z - coffre.z) < 2.2;
+
+  // F : un coup de pelle, n'importe où sur la terre ferme.
+  if (entrees.appuye('KeyF')) {
+    commencerFouille();
+    return;
+  }
 
   // Cliquer sur un marchand ouvre sa boutique.
   if (entrees.clic && vendeurVise(vendeurs[0])) {
@@ -1218,8 +1843,19 @@ function interactions(): void {
     return;
   }
 
-  if (presRestaurant) {
-    ui.indice('E ou clic sur le cuisinier : lui vendre tes poissons');
+  if (entrees.clic && vendeurVise(vendeurs[6])) {
+    ouvrirExploration();
+    return;
+  }
+
+  if (presCoffre) {
+    ui.indice('E ou clic : ouvrir le coffre');
+    if (entrees.appuye('KeyE') || entrees.clic) commencerOuverture();
+  } else if (presBouteille) {
+    ui.indice('E ou clic : ramasser la bouteille à la mer');
+    if (entrees.appuye('KeyE') || entrees.clic) commencerRamassage();
+  } else if (presRestaurant) {
+    ui.indice('E ou clic sur le cuisinier : lui vendre tes poissons (et livrer sa commande)');
     if (entrees.appuye('KeyE')) ouvrirRestaurant();
   } else if (presChantier) {
     ui.indice(village.ponton ? 'E ou clic sur le vendeur : acheter un bateau' : 'E ou clic sur le vendeur de bateaux : lui parler (c’est lui qui ouvre le ponton)');
@@ -1249,6 +1885,16 @@ function interactions(): void {
   } else if (presConcours) {
     ui.indice('E ou clic sur l’organisateur : les concours de pêche');
     if (entrees.appuye('KeyE')) parlerALOrganisateur();
+  } else if (presProjets) {
+    ui.indice('E : le panneau des projets de l’île (grands travaux à financer)');
+    if (entrees.appuye('KeyE')) ouvrirProjets();
+  } else if (presExploration) {
+    if (village.exploration) {
+      ui.indice('E ou clic sur l’exploratrice : l’étal d’exploration (appareils photo, pelle)');
+      if (entrees.appuye('KeyE')) ouvrirExploration();
+    } else {
+      ui.indice(`L’étal d’exploration est fermé : il ouvrira quand tu auras attrapé 3 espèces de poissons différentes (${avancement(partie!, BADGE_EXPLORATION)})`);
+    }
   } else if (amarre) {
     ui.indice(`E : monter dans le ${amarre.modele.nom.toLowerCase()} · Clic : pêcher`);
     if (entrees.appuye('KeyE')) {
@@ -1257,6 +1903,8 @@ function interactions(): void {
   } else if (eau) {
     ui.indice('E ou clic : pêcher');
     if (entrees.appuye('KeyE') || entrees.clic) commencerPeche(remousVise());
+  } else if (presCroix) {
+    ui.indice(aLaPelle(partie!) ? 'F : creuser — la croix de la carte est juste ici !' : 'La croix de la carte est juste ici… mais il te faut une pelle (étal d’exploration)');
   } else {
     ui.indice(null);
     if (entrees.appuye('KeyE')) {
@@ -1271,7 +1919,32 @@ function interactions(): void {
   }
 }
 
+/** Pour le carnet du jour : où était le joueur (ou son bateau) à l'image précédente, et l'argent qu'il avait. */
+let carnetPlace: { x: number; z: number; enBateau: boolean } | null = null;
+let carnetArgent: number | null = null;
+
+/** Note dans le carnet du jour le chemin parcouru (à pied ou en bateau) et l'argent gagné depuis l'image précédente. */
+function noterCarnet(): void {
+  const p = partie;
+  if (!p) return;
+  const page = pageDuJour(p);
+  const ici = bateau ? { x: bateau.x, z: bateau.z, enBateau: true } : { x: joueur.x, z: joueur.z, enBateau: false };
+  if (carnetPlace && carnetPlace.enBateau === ici.enBateau) {
+    const pas = Math.hypot(ici.x - carnetPlace.x, ici.z - carnetPlace.z);
+    // (Un saut de plus de 15 m en une image n'est pas du chemin parcouru : un chargement, une sieste, un transfert.)
+    if (pas < 15) {
+      if (ici.enBateau) page.bateau += pas;
+      else page.pied += pas;
+    }
+  }
+  carnetPlace = ici;
+  // Les gains : tout ce qui fait monter la bourse (ventes, commandes, trésors, primes de concours…).
+  if (carnetArgent !== null && p.argent > carnetArgent) page.gains += p.argent - carnetArgent;
+  carnetArgent = p.argent;
+}
+
 function majJeu(dt: number): void {
+  noterCarnet();
   const p = partie!;
   p.temps += dt;
   // Le temps passe : une heure dure 40 secondes le jour, et la nuit passe plus vite (15 secondes par heure).
@@ -1286,6 +1959,17 @@ function majJeu(dt: number): void {
     }
   }
   sons.definirNuit(nuit);
+  // L'aquarium public verse sa recette chaque matin, à l'ouverture.
+  if (construit(p, 'aquarium') && p.jour > p.jourAquarium && p.heure >= OUVERTURE_AQUARIUM && p.heure < 20) {
+    p.jourAquarium = p.jour;
+    const recette = recetteAquarium(p);
+    if (recette > 0) {
+      p.argent += recette;
+      sons.piece();
+      ui.toast(`L’aquarium a ouvert ses portes : les visiteurs se pressent devant tes poissons. +${formaterArgent(recette)} pièces`, 'succes', { icone: '🐠' });
+      rafraichirAffichage();
+    }
+  }
   chronoSauvegarde += dt;
   if (chronoSauvegarde > (enReseau ? INTERVALLE_SAUVEGARDE_RESEAU : INTERVALLE_SAUVEGARDE) && peche.etat !== 'combat') {
     chronoSauvegarde = 0;
@@ -1323,7 +2007,24 @@ function majJeu(dt: number): void {
     majSieste(dt);
     return;
   }
-  joueur.tournerCamera(entrees, options.sensibilite);
+  if (fouille) {
+    majFouille(dt);
+    return;
+  }
+  if (ouverture) {
+    majOuverture(dt);
+    return;
+  }
+  if (ramassage) {
+    majRamassage(dt);
+    return;
+  }
+  if (photo) {
+    // Dans le viseur, on lève les yeux jusqu'au ciel, et la visée ralentit à mesure qu'on zoome.
+    const pas = (0.0025 * options.sensibilite) / viseur.zoom;
+    joueur.lacet -= entrees.sourisDX * pas;
+    joueur.tangage = Math.min(1.35, Math.max(-1.3, joueur.tangage - entrees.sourisDY * pas));
+  } else joueur.tournerCamera(entrees, options.sensibilite);
   let cx: number;
   let cz: number;
   if (transfert) {
@@ -1349,6 +2050,14 @@ function majJeu(dt: number): void {
     if (chronoRames <= 0) chronoRames = 0.28;
     // Sillage d'écume derrière le bateau et embruns à l'étrave quand il file.
     const allure = Math.abs(bateau.vitesse);
+    // La coque qui passe au-dessus d'eux fait fuir les poissons : ceux qui sont juste dessous filent chacun de
+    // son côté, et le banc alentour s'inquiète un peu.
+    chronoEffroi -= dt;
+    if (allure > 0.8 && chronoEffroi <= 0) {
+      chronoEffroi = 0.2;
+      const fuis = aquarium.effaroucher(bateau.x, bateau.z, 2.2 + bateau.modele.longueur * 0.55);
+      if (fuis > 0) bancs.effrayer(bateau.x, bateau.z, Math.min(0.25, 0.06 * fuis));
+    }
     chronoSillage -= dt * allure;
     if (allure > 1 && chronoSillage <= 0) {
       chronoSillage = 0.7;
@@ -1411,7 +2120,26 @@ function majJeu(dt: number): void {
       const fond = Math.min(1, Math.max(0, -hauteurTerrain(joueur.pas.x, joueur.pas.z) / 0.25));
       gouttes.emettre(joueur.pas.x, 0.04, joueur.pas.z, Math.round((court ? 9 : 4) + fond * 5), (court ? 0.55 : 0.3) + fond * 0.25);
       rides.deposer(joueur.pas.x, joueur.pas.z, court ? 0.75 : 0.5, 1.5);
-      sons.pasDansEau(court, fond);
+    }
+    // Le bruit de la marche dans l'eau : en boucle tant qu'on avance les pieds dans l'eau (ni sur un ponton ou un
+    // pont, ni en l'air), et plus rien dès qu'on s'arrête ou qu'on regagne le sable sec.
+    {
+      const sol = hauteurTerrain(joueur.x, joueur.z);
+      const dansLEau = sol < 0.04 && joueur.auSol && hauteurSol(joueur.x, joueur.z) < sol + 0.05;
+      const allure = Math.hypot(joueur.vx, joueur.vz);
+      // Sur des planches (les pontons, le pont, les terrasses et les planchers) : le bruit des pas sur le bois.
+      const surBois = joueur.auSol && (surPonton(joueur.x, joueur.z) || surPont(joueur.x, joueur.z) || hauteurPlancher(joueur.x, joueur.z) !== null);
+      if (surBois && allure > 0.35) sons.marcheSurBois(entrees.bas('ShiftLeft', 'ShiftRight'));
+      if (dansLEau && allure > 0.35 && !surBois) {
+        sons.marcheDansEau(entrees.bas('ShiftLeft', 'ShiftRight'), Math.min(1, Math.max(0, -sol / 0.25)));
+        // Un petit sillage en « V », comme derrière un bateau : les jambes fendent l'eau, deux vaguelettes
+        // s'écartent de chaque côté. Seulement là où il y a assez d'eau pour faire une vague (pas sur le sable mouillé).
+        cheminDansLEau += allure * dt;
+        if (sol < -0.05 && cheminDansLEau > 0.42) {
+          cheminDansLEau = 0;
+          vagues.deposer(joueur.x, joueur.z, Math.atan2(joueur.vx, joueur.vz), 0.4, allure, 0.6);
+        }
+      }
     }
     if (joueur.pas) {
       const distance = distanceIle(joueur.pas.x, joueur.pas.z);
@@ -1429,25 +2157,68 @@ function majJeu(dt: number): void {
   }
   monde.suivreOmbres(cx, cz);
   ui.zone(NOMS_ZONES[zoneDe(cx, cz)]);
-  if (!transfert) interactions();
+  if (photo) majPhoto(dt);
+  else if (!transfert) interactions();
 }
 
 function redimensionner(): void {
+  // La définition de l'image : celle de l'écran (deux points par pixel au plus), réduite selon l'option graphique.
+  rendu.setPixelRatio(Math.min(window.devicePixelRatio, 2) * options.resolution);
   rendu.setSize(window.innerWidth, window.innerHeight, false);
   post.redimensionner(window.innerWidth, window.innerHeight, rendu.getPixelRatio());
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', redimensionner);
-redimensionner();
+window.addEventListener('resize', () => viseur.redimensionner());
+
+/** Côté de la carte d'ombres pour chaque niveau de l'option « Ombres ». */
+const TAILLES_OMBRES = [0, 1024, 2048, 4096];
+/** Ce qui est appliqué en ce moment (on ne refait les tampons de rendu que si quelque chose a changé). */
+let graphismesAppliques = '';
+/** Applique les options graphiques : définition de l'image, ombres, effets, compteur d'images. */
+function appliquerGraphismes(): void {
+  const o = options;
+  el('compteur-images').classList.toggle('cache', !o.compteur);
+  REGLAGES_DETAILS.portee = [0.5, 0.75, 1][o.details] ?? 1;
+  const cle = [o.resolution, o.ombres, o.occlusion, o.halo, o.lissage].join('|');
+  if (cle === graphismesAppliques) return;
+  graphismesAppliques = cle;
+  monde.reglerOmbres(TAILLES_OMBRES[o.ombres] ?? 4096);
+  post.regler({ occlusion: o.occlusion, halo: o.halo, lissage: o.lissage });
+  redimensionner();
+}
+appliquerGraphismes();
+
+/** Le compteur d'images par seconde : images dessinées depuis le dernier affichage. */
+let imagesComptees = 0;
+let debutComptage = performance.now();
+/** L'instant où la prochaine image peut être dessinée (limite d'images par seconde). */
+let prochaineImage = 0;
 
 /** L'heure du jeu au dernier calcul du vent (pour savoir combien de temps a passé). */
 let heureDuVent = 8;
 let dernier = performance.now();
 function boucle(maintenant: number): void {
   requestAnimationFrame(boucle);
+  // La limite d'images par seconde : celle des options ; 20 quand la fenêtre n'est pas au premier plan ou que le
+  // jeu est en pause (rien ne bouge : inutile de faire chauffer l'ordinateur).
+  const auRepos = !document.hasFocus() || (mode === 'pause' && !enReseau);
+  const limite = auRepos ? 20 : options.imagesMax;
+  if (limite > 0) {
+    const intervalle = 1000 / limite;
+    // (Une petite marge : l'écran rafraîchit à son rythme, on ne saute pas une image pour une milliseconde.)
+    if (maintenant < prochaineImage - 1.5) return;
+    prochaineImage = Math.max(prochaineImage + intervalle, maintenant);
+  }
   const dt = Math.min(0.05, (maintenant - dernier) / 1000);
   dernier = maintenant;
+  imagesComptees++;
+  if (maintenant - debutComptage >= 500) {
+    if (options.compteur) el('compteur-images').textContent = `${Math.round((imagesComptees * 1000) / (maintenant - debutComptage))} images/s`;
+    imagesComptees = 0;
+    debutComptage = maintenant;
+  }
 
   // En réseau, le monde ne s'arrête pas quand on ouvre le menu pause : les autres continuent de jouer.
   const fige = mode === 'pause' && !enReseau;
@@ -1471,14 +2242,59 @@ function boucle(maintenant: number): void {
     voilier.maj(dt);
     avions.maj(dt);
     drapeau.maj(dt);
-    monde.majMaison(joueur.x, joueur.z);
+    monde.majMaison(joueur.x, joueur.z, camera);
+    monde.hamacOccupe = !!sieste;
     chronoBadges -= dt;
     if (chronoBadges <= 0 && mode === 'jeu') {
       chronoBadges = 1;
       majBadges(false);
     }
+    chronoEvenements -= dt;
+    if (chronoEvenements <= 0 && mode === 'jeu' && partie) {
+      chronoEvenements = 1;
+      majEvenements();
+    }
+    tresors.maj(dt, temps, partie && mode !== 'menu' ? partie.tresor : null);
+    if (coffre && !ouverture) {
+      const ici = bateau ?? joueur;
+      if (Math.hypot(ici.x - coffre.x, ici.z - coffre.z) > 25) {
+        coffre = null;
+        tresors.enfouirCoffre();
+        ui.toast('Le coffre est retourné sous le sable… La croix t’attend toujours sur ta carte (M).', '', { icone: '💰' });
+      }
+    }
     mouettes.maj(dt, bateau ? bateau.x : joueur.x, bateau ? bateau.z : joueur.z);
+    // La rumeur des mouettes : quand plusieurs oiseaux de mer tournent au-dessus du joueur (à moins de 35 m, en
+    // l'air), on entend tout le vol crier. Les quelques mouettes qui suivent le joueur ne suffisent pas : il faut
+    // un vrai vol (les fous qui pêchent, des mouettes au-dessus des remous).
+    chronoMouettes -= dt;
+    if (chronoMouettes <= 0) {
+      chronoMouettes = 0.5;
+      const ou = bateau ?? joueur;
+      const oiseaux: THREE.Object3D[] = [...mouettes.liste.map((m) => m.oiseau), ...monde.remous.flatMap((r) => r.mouettes), ...faune.fous.liste.map((f) => f.oiseau)];
+      let proches = 0;
+      for (const o of oiseaux) {
+        if (!o.visible || !o.parent?.visible) continue;
+        o.getWorldPosition(_oiseau);
+        if (_oiseau.y > 2.5 && Math.hypot(_oiseau.x - ou.x, _oiseau.z - ou.z) < 28) proches++;
+      }
+      sons.definirMouettes(mode === 'jeu' || mode === 'pause' ? Math.min(1, Math.max(0, (proches - 3) / 3)) : 0);
+      oiseauxProches = proches;
+    }
     pelicans.maj(dt, bateau ? bateau.x : joueur.x, bateau ? bateau.z : joueur.z, peche.actif ? peche.positionAppat : null);
+    faune.maj(dt, {
+      x: bateau ? bateau.x : joueur.x,
+      z: bateau ? bateau.z : joueur.z,
+      heure: partie && mode !== 'menu' ? partie.heure : 10,
+      bateau,
+      poissons: partie ? partie.inventaire.length : 0,
+    });
+    sons.distancePerroquet(faune.perroquet.distanceJoueur);
+    // À bord d'un bateau à moteur (celui qu'on pilote à la barre), on entend le moteur ; on n'entend plus rien
+    // dès qu'on en descend (ou qu'on revient au menu).
+    const aMoteur = !!bateau && bateau.poste.type === 'barre' && mode !== 'menu';
+    // (Pendant qu'on pêche, le moteur tourne au ralenti, bien plus bas : il ne couvre plus tout.)
+    sons.moteur(aMoteur, bateau ? Math.abs(bateau.vitesse) / bateau.modele.vitesse : 0, peche.actif);
     flotte.maj(temps);
     gouttes.maj(dt);
     sillage.maj(dt);
@@ -1500,10 +2316,15 @@ function boucle(maintenant: number): void {
         portee: porteeSonar(partie),
         nomSonar: sonar.nom,
         onde: !!sonar.bip,
+        taille: !!sonar.taille,
+        rarete: !!sonar.rarete,
+        secret: !!sonar.secret,
         bateaux: flotte.bateaux,
         remous: monde.remous,
         appat: peche.actif ? peche.positionAppat : null,
         autres: enReseau ? autres.reperes() : [],
+        bouteille: ramassage ? null : zoneBouteille(partie.tresor.bouteille),
+        tresor: repereTresor(partie.tresor),
       };
       carte.maj(dt, vue);
       grandeCarte.maj(dt, vue);
@@ -1544,6 +2365,12 @@ function boucle(maintenant: number): void {
     if (entrees.appuye('KeyJ')) social.fermer();
   } else if (mode === 'atelier') {
     if (entrees.appuye('KeyE')) atelier.fermer();
+  } else if (mode === 'projets') {
+    if (entrees.appuye('KeyE')) projets.fermer();
+  } else if (mode === 'exploration') {
+    if (entrees.appuye('KeyE')) exploration.fermer();
+  } else if (mode === 'album') {
+    if (entrees.appuye('KeyL')) album.fermer();
   }
   social.maj();
 
@@ -1556,9 +2383,14 @@ function boucle(maintenant: number): void {
     ui.heure(`${partie ? `Jour ${partie.jour} · ` : ''}${moment.icone} ${Math.floor(heure)} h ${String(minutes).padStart(2, '0')} · ${moment.nom}`);
   }
   // Le ciel et les shaders suivent la caméra : on les met à jour une fois qu'elle est placée.
-  if (!fige) monde.maj(dt, temps, camera);
+  // (La pluie de la tempête aussi : elle tombe autour de la caméra. Pas de pluie sous le toit de la maison.)
+  if (!fige) {
+    tempete.maj(dt, camera, !(monde.aLAbri && mode !== 'menu'), mode !== 'menu');
+    monde.maj(dt, temps, camera);
+  }
   monde.majReflets(rendu);
   post.rendre();
+  if (photo?.prise) developperPhoto();
   entrees.finImage();
 }
 
@@ -1572,6 +2404,8 @@ void lireOptions().then((o) => {
   el<HTMLInputElement>('option-volume-musique').value = String(options.volumeMusique);
   el<HTMLInputElement>('option-sensibilite').value = String(options.sensibilite);
   el<HTMLInputElement>('option-plein-ecran').checked = options.pleinEcran;
+  menus.montrerGraphismes();
+  appliquerGraphismes();
 });
 // F11 change de mode : la case des options suit, et le choix est gardé pour la prochaine fois.
 window.natif?.surPleinEcran((actif) => {
@@ -1589,7 +2423,22 @@ Object.assign(window, {
     },
     joueur,
     peche,
+    ui,
+    carte,
+    majCommande,
+    get oiseauxProches() {
+      return oiseauxProches;
+    },
+    zoneBouteille,
+    faune,
+    mouettes,
+    creerPoisson,
+    sons,
+    post,
+    options,
+    appliquerGraphismes,
     flotte,
+    commencerTransfert,
     monde,
     entrees,
     camera,
@@ -1613,6 +2462,19 @@ Object.assign(window, {
     attirance,
     rafraichir: rafraichirAffichage,
     vent: VENT,
+    tempete: TEMPETE,
+    orage: tempete,
+    leverTempete,
+    tresors,
+    viseur,
+    album,
+    ouvrirPhoto,
+    fermerPhoto,
+    sujetsPhoto,
+    cadrer,
+    get imagesPhotos() {
+      return imagesPhotos;
+    },
     reseau,
     autres,
     sauvegarder: () => sauvegarder(false),

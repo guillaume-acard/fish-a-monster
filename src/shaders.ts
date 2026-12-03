@@ -24,6 +24,90 @@ export const AMBIANCE = {
   /** Lunettes polarisées : 0 = sans, 1 = les reflets de l'eau sont très atténués (on voit mieux les poissons). */
   polarise: { value: 0 },
 };
+/**
+ * L'eau n'est pas du verre : ce qui nage sous la surface se voit à travers une épaisseur d'eau qui en éteint les
+ * couleurs (le rouge d'abord), en adoucit les contrastes et finit par tout noyer dans le bleu-vert de la mer.
+ * Plus l'animal est profond, et plus on le regarde de loin (le regard traverse alors l'eau en biais), plus il
+ * est trouble. Ce qui dépasse de l'eau reste net : la carapace d'une tortue, un dauphin en plein saut.
+ * À appeler dans le `onBeforeCompile` d'un matériau (voir `rendreTrouble` pour le cas simple).
+ */
+export function troubler(shader: THREE.WebGLProgramParametersWithUniforms, force: { value: number } = TROUBLE_NORMAL): void {
+  // (`force` : 1 d'ordinaire ; 0 pour un objet qu'on montre hors de l'eau, en pleine lumière, où qu'il soit.)
+  shader.uniforms.uForceTrouble = force;
+  shader.uniforms.uLumiereEau = AMBIANCE.lumiere;
+  shader.uniforms.uPolariseEau = AMBIANCE.polarise;
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vSousLEau;')
+    .replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>
+      {
+        vec4 pointMonde = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          pointMonde = instanceMatrix * pointMonde;
+        #endif
+        vSousLEau = (modelMatrix * pointMonde).xyz;
+      }`,
+    );
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vSousLEau;\nuniform float uLumiereEau;\nuniform float uPolariseEau;\nuniform float uForceTrouble;')
+    .replace(
+      '#include <tonemapping_fragment>',
+      `{
+        float profondeur = max(0.0, -vSousLEau.y);
+        if (profondeur > 0.0) {
+          // La longueur d'eau que traverse le regard, de la surface jusqu'à ce point.
+          float hauteurOeil = max(cameraPosition.y - vSousLEau.y, 0.05);
+          float trajet = profondeur * length(cameraPosition - vSousLEau) / hauteurOeil;
+          // (Avec des lunettes polarisées, on voit un peu plus net sous la surface.)
+          float trouble = 1.0 - exp(-(trajet * 0.07 + profondeur * 0.14) * (1.0 - 0.4 * uPolariseEau));
+          trouble = min(trouble, 0.82) * uForceTrouble;
+          vec3 eau = vec3(0.03, 0.25, 0.35) * (0.12 + 0.88 * uLumiereEau);
+          float gris = dot(gl_FragColor.rgb, vec3(0.3, 0.55, 0.15));
+          vec3 terne = mix(gl_FragColor.rgb, vec3(gris) * vec3(0.55, 0.95, 1.0), min(1.0, trouble * 1.2));
+          gl_FragColor.rgb = mix(terne, eau, trouble);
+        }
+      }
+      #include <tonemapping_fragment>`,
+    );
+}
+
+const TROUBLE_NORMAL = { value: 1 };
+
+/**
+ * Le fil de pêche (un trait épais, dessiné par son propre shader) : la partie qui plonge sous la surface prend
+ * elle aussi la couleur de l'eau, au lieu de rester d'un blanc éclatant jusqu'à l'hameçon.
+ */
+export function troublerFil<T extends THREE.ShaderMaterial>(materiau: T): T {
+  materiau.onBeforeCompile = (shader) => {
+    shader.uniforms.uLumiereEau = AMBIANCE.lumiere;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSousLEau;')
+      .replace('void main() {', 'void main() {\n  vSousLEau = (modelMatrix * vec4(position.y < 0.5 ? instanceStart : instanceEnd, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSousLEau;\nuniform float uLumiereEau;')
+      .replace(
+        '#include <tonemapping_fragment>',
+        `{
+          float profondeur = max(0.0, -vSousLEau.y);
+          float trouble = min(0.85, 1.0 - exp(-profondeur * 3.5));
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.05, 0.3, 0.4) * (0.12 + 0.88 * uLumiereEau), trouble);
+          gl_FragColor.a *= 1.0 - 0.55 * trouble;
+        }
+        #include <tonemapping_fragment>`,
+      );
+  };
+  materiau.customProgramCacheKey = () => 'fil-trouble';
+  return materiau;
+}
+
+/** Rend trouble sous l'eau un matériau ordinaire (qui n'a pas déjà son propre `onBeforeCompile`). */
+export function rendreTrouble<T extends THREE.Material>(materiau: T): T {
+  materiau.onBeforeCompile = (shader) => troubler(shader);
+  materiau.customProgramCacheKey = () => 'trouble';
+  return materiau;
+}
+
 export const CIEL = {
   zenith: new THREE.Color(0x1c78dc),
   horizon: new THREE.Color(0xc2e8fb),
@@ -64,6 +148,26 @@ float ressac(vec2 p, float t) {
   float cycle = fract(t * 0.14 + decalage);
   // La vague monte vite, reste un instant, puis redescend doucement.
   return smoothstep(0.0, 0.28, cycle) * (1.0 - smoothstep(0.32, 0.95, cycle));
+}
+`;
+
+/** La houle de tempête, partagée par la mer et par ce qui flotte dessus (bouées). Elle a besoin de uVent. */
+const HOULE_TEMPETE = /* glsl */ `
+/**
+ * La grosse houle de tempête (en mètres, avant l'abri du rivage) : trois trains de longues vagues poussées par le
+ * vent, aux crêtes pointues et aux creux larges. (À garder identique à houleTempete() dans vent.ts.)
+ */
+uniform float uTempete;
+float trainHoule(vec2 p, float t, float longueur, float ecart, float decalage) {
+  vec2 dir = cos(ecart) * uVent + sin(ecart) * vec2(-uVent.y, uVent.x);
+  float k = 6.2831853 / longueur;
+  float w = 0.5 + 0.5 * sin(dot(p, dir) * k - t * sqrt(9.81 * k) + decalage);
+  return (w * w - 0.375) / 0.5;
+}
+float houleTempete(vec2 p, float t) {
+  if (uTempete < 0.001) return 0.0;
+  float h = 0.55 * trainHoule(p, t, 38.0, 0.0, 0.0) + 0.3 * trainHoule(p, t, 23.0, 0.42, 1.7) + 0.15 * trainHoule(p, t, 15.0, -0.54, 4.1);
+  return h * 1.5 * uTempete;
 }
 `;
 
@@ -118,6 +222,7 @@ vec3 vagueMouton(vec2 p, float t) {
   float ecume = max(0.0, 1.0 - dot(l, l)) * smoothstep(0.28, 0.36, age) * forme * 2.0 * actif;
   return vec3(forme * monte * actif, ecume, smoothstep(0.55, 1.0, age));
 }
+${HOULE_TEMPETE}
 float vagues(vec2 p, float t) {
   // Le clapot : de courtes vagues serrées, allongées en travers du vent, d'autant plus creuses qu'il souffle.
   vec2 pv = repereVent(p);
@@ -178,6 +283,7 @@ export function materiauEau(rayonRivage: number): THREE.ShaderMaterial {
       uniform float uRivage;
       varying vec3 vMonde;
       varying float vCrete;
+      varying float vHoule;
       #include <fog_pars_vertex>
       ${FORME_ILE}
       ${BRUIT}
@@ -193,6 +299,10 @@ export function materiauEau(rayonRivage: number): THREE.ShaderMaterial {
         // (Par vent fort, la mer se creuse.)
         float ampleur = (0.34 + 0.26 * uForceVent) * smoothstep(1.5, 16.0, bord) * exp(-loin * 0.011);
         monde.y += (h - 0.5) * ampleur;
+        // Dans la tempête, la grosse houle soulève toute la mer (elle s'apaise seulement près du rivage).
+        float houle = houleTempete(monde.xz, uTemps) * smoothstep(3.0, 28.0, bord) * exp(-loin * 0.0022);
+        monde.y += houle;
+        vHoule = houle / max(0.01, 1.5 * uTempete);
         // Chaque mouton est porté par une vraie petite vague qui se soulève.
         monde.y += vagueMouton(monde.xz, uTemps).x * 0.3 * smoothstep(16.0, 62.0, bord) * exp(-loin * 0.018);
         // Au bord, l'eau monte et descend sur le sable en pente douce.
@@ -222,6 +332,7 @@ export function materiauEau(rayonRivage: number): THREE.ShaderMaterial {
       uniform float uCouverture;
       varying vec3 vMonde;
       varying float vCrete;
+      varying float vHoule;
       #include <fog_pars_fragment>
       ${BRUIT}
       ${VAGUES}
@@ -251,6 +362,13 @@ export function materiauEau(rayonRivage: number): THREE.ShaderMaterial {
         float bosse = mouton.x;
         vec2 penteBosse = vec2(vagueMouton(p + vec2(e, 0.0), t).x - bosse, vagueMouton(p + vec2(0.0, e), t).x - bosse) / e * 0.9 * portee;
         pente += penteBosse;
+        // La pente de la grosse houle de tempête (avec un pas plus large : ce sont de longues vagues).
+        float abri = smoothstep(3.0, 28.0, bord) * exp(-eloignement * 0.0022);
+        if (uTempete > 0.001) {
+          float eh = 0.9;
+          float hh = houleTempete(p, t);
+          pente += vec2(houleTempete(p + vec2(eh, 0.0), t) - hh, houleTempete(p + vec2(0.0, eh), t) - hh) / eh * abri * 1.4;
+        }
         // Petites rides serrées par-dessus, visibles de près : elles accrochent les éclats de soleil.
         vec2 rides = vec2(
           bruit(p * 2.6 + vec2(t * 0.38, -t * 0.28)) - bruit(p * 2.6 + vec2(t * 0.38, -t * 0.28) + vec2(0.3, 0.0)),
@@ -281,6 +399,9 @@ export function materiauEau(rayonRivage: number): THREE.ShaderMaterial {
         eau *= 1.0 - 0.22 * portee * smoothstep(0.0, 0.3, bosse) * (1.0 - smoothstep(0.3, 0.7, bosse));
         // (Le fond des creux est plus sombre, le haut des vagues plus clair : c'est ce qui donne le relief de loin.)
         eau *= (0.68 + 0.5 * h) * mix(0.1, 1.0, uLumiere);
+        // Dans la tempête, les creux de la houle sont sombres et la mer vire au gris-vert ; ses crêtes s'éclaircissent.
+        eau *= 1.0 + 0.28 * clamp(vHoule, -0.75, 1.25) * uTempete * abri;
+        eau = mix(eau, vec3(dot(eau, vec3(0.3, 0.5, 0.2))) * vec3(0.85, 1.0, 0.95), 0.35 * uTempete);
 
         // Filets de lumière qui dansent dans les petits fonds.
         vec2 q = p * 0.55;
@@ -330,6 +451,8 @@ export function materiauEau(rayonRivage: number): THREE.ShaderMaterial {
         float meches = bruit(tordu * vec2(0.8, 2.1) + 3.0) * 0.6 + bruit(tordu * vec2(1.9, 4.3) + 11.0) * 0.4;
         float filetsEcume = smoothstep(0.5, 0.75, meches) * (0.35 + 0.65 * grain);
         float moutons = smoothstep(0.78, 0.92, h) * (0.1 + 0.3 * uForceVent) * filetsEcume * exp(-eloignement * 0.004);
+        // Les crêtes de la houle de tempête se brisent en écume, que le vent étire.
+        moutons += smoothstep(0.55, 1.05, vHoule) * uTempete * abri * (0.25 + 0.75 * filetsEcume) * 0.9;
         // Les moutons du vent : passé les petits fonds, la vaguelette qui s'écroule blanchit. Son écume reste
         // ensuite sur place : elle se troue de plus en plus et disparaît.
         float mousse = bruit(p * 1.9 + 5.0) * 0.55 + bruit(p * 4.6) * 0.45;
@@ -552,6 +675,7 @@ export function greffer<T extends THREE.Material>(materiau: T, greffe: Greffe): 
     shader.uniforms.uTemps = horloge;
     shader.uniforms.uForceVent = UNIFORMES_VENT.uForceVent;
     shader.uniforms.uVent = UNIFORMES_VENT.uVent;
+    shader.uniforms.uTempete = UNIFORMES_VENT.uTempete;
     if (greffe.matieres) shader.uniforms.uMatieres = UNIFORME_MATIERES;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nuniform float uTemps;\nuniform float uForceVent;\nuniform vec2 uVent;\n${greffe.declarationsSommet ?? ''}`)
@@ -727,8 +851,11 @@ export function grefferLinge<T extends THREE.Material>(materiau: T): T {
 export function grefferFlottement<T extends THREE.Material>(materiau: T): T {
   return greffer(materiau, {
     cle: 'flottement',
+    declarationsSommet: HOULE_TEMPETE,
     sommet: /* glsl */ `
       #ifdef USE_INSTANCING
+        // (Dans la tempête, la bouée monte et descend avec la grosse houle.)
+        transformed.y += houleTempete(instanceMatrix[3].xz, uTemps);
         float phaseBouee = instanceMatrix[3].x * 0.7 + instanceMatrix[3].z * 0.5;
         transformed.y += sin(uTemps * 1.6 + phaseBouee) * 0.13;
         transformed.x += position.y * sin(uTemps * 1.1 + phaseBouee) * 0.12;

@@ -1,6 +1,6 @@
 // Les menus : démarrage, emplacements de sauvegarde, options et pause.
 import { formaterArgent } from './fish';
-import { NB_EMPLACEMENTS, appliquerPleinEcran, lirePartie, supprimerPartie, type Options, type ServeurTrouve } from './save';
+import { NB_EMPLACEMENTS, QUALITES, appliquerPleinEcran, lirePartie, supprimerPartie, type Options, type Qualite, type ServeurTrouve } from './save';
 import { echapper, el } from './ui';
 
 export interface ActionsMenu {
@@ -44,6 +44,16 @@ export class Menus {
   private volumeMusique = el<HTMLInputElement>('option-volume-musique');
   private sensibilite = el<HTMLInputElement>('option-sensibilite');
   private pleinEcran = el<HTMLInputElement>('option-plein-ecran');
+  private qualite = el<HTMLSelectElement>('option-qualite');
+  private resolution = el<HTMLInputElement>('option-resolution');
+  private resolutionValeur = el<HTMLElement>('option-resolution-valeur');
+  private ombres = el<HTMLSelectElement>('option-ombres');
+  private details = el<HTMLSelectElement>('option-details');
+  private occlusion = el<HTMLInputElement>('option-occlusion');
+  private halo = el<HTMLInputElement>('option-halo');
+  private lissage = el<HTMLInputElement>('option-lissage');
+  private imagesMax = el<HTMLSelectElement>('option-images-max');
+  private compteur = el<HTMLInputElement>('option-compteur');
 
   constructor(
     private actions: ActionsMenu,
@@ -68,6 +78,41 @@ export class Menus {
     this.volumeMusique.addEventListener('input', changer);
     this.sensibilite.addEventListener('input', changer);
 
+    // Les graphismes : un niveau de qualité règle tout d'un coup ; toucher à un réglage passe en « personnalisée ».
+    this.montrerGraphismes();
+    this.qualite.addEventListener('change', () => {
+      const niveau = this.qualite.value as Qualite;
+      this.options.qualite = niveau;
+      if (niveau !== 'perso') Object.assign(this.options, QUALITES[niveau]);
+      this.montrerGraphismes();
+      this.actions.optionsChangees(this.options);
+    });
+    const regler = () => {
+      this.options.resolution = Number(this.resolution.value);
+      this.options.ombres = Number(this.ombres.value);
+      this.options.details = Number(this.details.value);
+      this.options.occlusion = this.occlusion.checked;
+      this.options.halo = this.halo.checked;
+      this.options.lissage = this.lissage.checked;
+      const o = this.options;
+      const niveau = (Object.keys(QUALITES) as Exclude<Qualite, 'perso'>[]).find((n) => {
+        const q = QUALITES[n];
+        return q.resolution === o.resolution && q.ombres === o.ombres && q.details === o.details && q.occlusion === o.occlusion && q.halo === o.halo && q.lissage === o.lissage;
+      });
+      this.options.qualite = niveau ?? 'perso';
+      this.montrerGraphismes();
+      this.actions.optionsChangees(this.options);
+    };
+    this.resolution.addEventListener('input', regler);
+    for (const champ of [this.ombres, this.details, this.occlusion, this.halo, this.lissage]) champ.addEventListener('change', regler);
+    const autres = () => {
+      this.options.imagesMax = Number(this.imagesMax.value);
+      this.options.compteur = this.compteur.checked;
+      this.actions.optionsChangees(this.options);
+    };
+    this.imagesMax.addEventListener('change', autres);
+    this.compteur.addEventListener('change', autres);
+
     for (const ecran of Object.values(this.ecrans)) {
       ecran.addEventListener('click', (e) => {
         const bouton = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
@@ -76,6 +121,21 @@ export class Menus {
         void this.agir(bouton.dataset.action!, Number(bouton.dataset.arg ?? 0));
       });
     }
+  }
+
+  /** Recopie les options graphiques dans les champs du menu (au lancement, et quand les options sont relues). */
+  montrerGraphismes(): void {
+    const o = this.options;
+    this.qualite.value = o.qualite;
+    this.resolution.value = String(o.resolution);
+    this.resolutionValeur.textContent = `${Math.round(o.resolution * 100)} %`;
+    this.ombres.value = String(o.ombres);
+    this.details.value = String(o.details);
+    this.occlusion.checked = o.occlusion;
+    this.halo.checked = o.halo;
+    this.lissage.checked = o.lissage;
+    this.imagesMax.value = String(o.imagesMax);
+    this.compteur.checked = o.compteur;
   }
 
   private montrer(ecran: Ecran | null): void {

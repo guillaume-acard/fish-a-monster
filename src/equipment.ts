@@ -3,6 +3,9 @@ import type { Sons } from './audio';
 import { LEURRES, effetsDuLeurre, leurreChoisi, nombreDeLeurres } from './lures';
 import { AMELIORATIONS, CANNES, MOULINETS, forceAvecNiveau, statsCanne, type Moulinet } from './rods';
 import type { Partie } from './save';
+import { APPAREILS, appareilDe } from './photo';
+import { OUTILS } from './tresor';
+import { lettreTouche } from './input';
 import { echapper, el } from './ui';
 import { vignetteCanne, vignetteLeurre, vignetteMoulinet } from './vignettes';
 
@@ -148,10 +151,25 @@ export class Equipement {
       })
       .join('');
 
+    // Les outils : on les a ou on ne les a pas (pas de choix à faire), et l'on rappelle leur touche.
+    const possedes = OUTILS.filter((o) => partie.outils.includes(o.id));
+    const appareil = appareilDe(partie);
+    const etiquettes = possedes.map((o) => `<span class="outil" title="${echapper(o.description)}">${o.icone} <b>${echapper(o.nom)}</b> · touche <kbd>F</kbd> pour creuser</span>`);
+    if (appareil) {
+      const autres = APPAREILS.filter((a) => a.id !== appareil.id && partie.outils.includes(a.id)).length;
+      etiquettes.push(
+        `<span class="outil" title="${echapper(appareil.description)}">${appareil.icone} <b>${echapper(appareil.nom)}</b> (zoom ×${appareil.zoom})${autres ? ', le meilleur de tes appareils' : ''} · touche <kbd>${lettreTouche('KeyQ')}</kbd> pour photographier, <kbd>L</kbd> pour l’album</span>`,
+      );
+    }
+    const outils = etiquettes.length
+      ? etiquettes.join('')
+      : `<span class="outil absent">Aucun pour l’instant. L’étal d’exploration du village vend une pelle (pour déterrer les trésors) et des appareils photo (pour photographier les animaux).</span>`;
+
     this.racine.innerHTML = `
-      <div class="entete"><h2>🎣 Équipement</h2><span>Cannes, moulinets et leurres s'achètent à la boutique de pêche</span>
+      <div class="entete"><h2>🎣 Équipement</h2><span>Cannes, moulinets et leurres s'achètent à la boutique de pêche ; les outils, à l'étal d'exploration</span>
       <button class="discret" data-action="fermer">Fermer (R)</button></div>
       <div class="stats-materiel"><h3>Performances de mon matériel</h3>${performances}</div>
+      <div class="outils-equipement"><h3>Mes outils</h3>${outils}</div>
       <div class="colonnes trois">
         <div><h3>Ma canne</h3><div class="defilant">${cannes}</div></div>
         <div><h3>Mon moulinet</h3><div class="defilant">${moulinets}</div></div>

@@ -2,7 +2,7 @@
 // les poissons rares commencent à mordre, les remous et les bancs repérés par le sonar.
 // À côté, une légende dit quels poissons vivent dans chaque zone : de quoi choisir son coin de pêche.
 import { CHANCES, ESPECES, ORDRE_RARETES, RARETES, type Rarete, type Zone } from './fish';
-import { dessinerBateau, dessinerPecheur, type VueCarte } from './minimap';
+import { dessinerBateau, dessinerBouteille, dessinerPecheur, dessinerPoissonSonar, dessinerTresor, teinteZone, type VueCarte } from './minimap';
 import type { Partie } from './save';
 import type { Bancs } from './shoals';
 import { el } from './ui';
@@ -12,6 +12,11 @@ import {
   BOUTIQUE,
   CHANTIER,
   CONCOURS,
+  EXPLORATION,
+  AQUARIUM,
+  ILE,
+  PANNEAU_PROJETS,
+  PHARE,
   ATELIER,
   ILOTS,
   LARGE_MAX,
@@ -38,6 +43,8 @@ const CONTOUR_ECUME = contourIle(3);
 const CONTOUR_SABLE = contourIle(0);
 
 const TAILLE = 560;
+/** Jusqu'où l'on peut zoomer (8 = on voit un huitième de la largeur de la mer). */
+const ZOOM_MAX = 8;
 const ZONES: { zone: Zone; couleur: string; ou: string }[] = [
   { zone: 'bord', couleur: '#3fc4d6', ou: `du rivage jusqu'à ${BORD_MAX - RAYON_RIVAGE} m` },
   { zone: 'large', couleur: '#1c86c4', ou: `de ${BORD_MAX - RAYON_RIVAGE} à ${LARGE_MAX - RAYON_RIVAGE} m du rivage` },
@@ -55,8 +62,48 @@ export class GrandeCarte {
   private souris: { x: number; y: number } | null = null;
   /** Ce qui est mis en avant dans la légende en ce moment (pour ne la retoucher que quand ça change). */
   private pointe = '';
+  /** Le zoom (1 = toute la mer) et le point du monde affiché au milieu de la carte. */
+  private zoom = 1;
+  private foyer = { x: 0, z: 0 };
+  /** Où est le joueur (pour que les boutons zooment sur lui), et le glissement de la carte en cours. */
+  private joueur = { x: 0, z: 0 };
+  private glisse: { x: number; y: number } | null = null;
 
   constructor(private bancs: Bancs) {}
+
+  /**
+   * Change le zoom en gardant sous le curseur (ou au milieu, sans curseur) le même point du monde.
+   * `pivot` : ce point, en points de la carte.
+   */
+  private zoomer(facteur: number, pivot: { x: number; y: number } | null): void {
+    const centre = TAILLE / 2;
+    const base = (centre - 6) / MONDE_MAX;
+    const avant = this.zoom;
+    const apres = Math.min(ZOOM_MAX, Math.max(1, avant * facteur));
+    if (apres === avant) return;
+    const px = pivot ? pivot.x : centre;
+    const py = pivot ? pivot.y : centre;
+    // Le point du monde sous le pivot, avant ; puis le foyer qui le laisse au même endroit, après.
+    const mx = this.foyer.x + (centre - px) / (base * avant);
+    const mz = this.foyer.z + (centre - py) / (base * avant);
+    this.zoom = apres;
+    this.foyer.x = mx - (centre - px) / (base * apres);
+    this.foyer.z = mz - (centre - py) / (base * apres);
+    this.borner();
+  }
+
+  /** La carte ne sort pas de la mer : plus on zoome, plus on peut s'écarter du centre ; sans zoom, on y revient. */
+  private borner(): void {
+    const marge = MONDE_MAX * (1 - 1 / this.zoom);
+    const d = Math.hypot(this.foyer.x, this.foyer.z);
+    if (d > marge) {
+      const k = d > 0 ? marge / d : 0;
+      this.foyer.x *= k;
+      this.foyer.z *= k;
+    }
+    this.element.querySelector('.gc-zoom [data-zoom="moins"]')?.toggleAttribute('disabled', this.zoom <= 1);
+    this.element.querySelector('.gc-zoom [data-zoom="plus"]')?.toggleAttribute('disabled', this.zoom >= ZOOM_MAX);
+  }
 
   get ouverte(): boolean {
     return !this.element.classList.contains('cache');
@@ -88,7 +135,13 @@ export class GrandeCarte {
     this.element.innerHTML = `
       <div class="entete"><h2>🗺️ Carte de l'île</h2><div class="gc-vent" title="Le vent : la flèche pointe là où il souffle. Il déporte la ligne quand tu lances."><svg viewBox="-12 -12 24 24" width="30" height="30"><circle r="11" fill="rgba(8,28,52,0.7)" stroke="rgba(255,255,255,0.5)"/><path d="M0 -9 L5.5 -1 L2 -2 L2 9 L-2 9 L-2 -2 L-5.5 -1 Z" fill="currentColor"/></svg><span></span></div><span>M ou Échap pour fermer</span></div>
       <div class="gc-corps">
-        <canvas></canvas>
+        <div class="gc-carte">
+          <canvas></canvas>
+          <div class="gc-zoom">
+            <button type="button" data-zoom="plus" title="Zoomer (molette vers l'avant)">+</button>
+            <button type="button" data-zoom="moins" title="Dézoomer (molette vers l'arrière)">−</button>
+          </div>
+        </div>
         <div class="gc-legende defilant">
           <h3>Zones de pêche</h3>
           ${legendeZones}
@@ -97,9 +150,12 @@ export class GrandeCarte {
           <h3>Repères</h3>
           <div class="gc-reperes">
             <span><i class="remous"></i>Remous : un bon coin, les poissons y mordent mieux</span>
-            <span><i class="banc"></i>Banc de poissons repéré (${nomSonar}, ${portee} m)</span>
+            <span><i class="banc"></i>Poissons repérés (${nomSonar}, ${portee} m)</span>
+            <span><i class="bouteille"></i>Bouteille à la mer : elle s'est échouée quelque part dans la zone verte, cherche-la sur la plage</span>
+            <span><i class="tresor"></i>Trésor : chaque morceau de carte resserre la zone, le troisième donne la croix (il faut une pelle)</span>
             <span><i class="toi"></i>Toi · <svg class="bateau" viewBox="-7 -9 14.5 15.5" aria-hidden="true"><path d="M-6 1H6.5L4 4.6H-4.4Z" fill="#e4572e" stroke="#14213d" stroke-linejoin="round"/><path d="M.3-8 5.4-.4H.3Z M-.9-6V-.4H-4.6Z" fill="#fff" stroke="#14213d" stroke-linejoin="round"/><path d="M-.3-8.4V1" stroke="#14213d"/></svg>Bateau · 🛒 Boutique · 👕 Tailleur · 🍽️ Restaurant · 🏠 Ta maison · îlots : sable (on accoste) ou rochers gris</span>
           </div>
+          <p class="gc-conseil">🔍 Molette ou boutons + et − : zoomer sur la carte. Clique et fais glisser pour la déplacer.</p>
           <p class="gc-conseil">🖱️ Promène la souris sur la carte : elle donne la distance jusqu'à ce point, et les poissons qu'on peut y pêcher s'allument ci-dessus.</p>
           <p class="gc-conseil">💡 Plus ton bouchon tombe loin du rivage, plus les poissons rares mordent. Pêcher fait fuir le banc : change de coin ensuite.</p>
         </div>
@@ -116,7 +172,47 @@ export class GrandeCarte {
       const cadre = this.toile.getBoundingClientRect();
       this.souris = { x: ((e.clientX - cadre.left) / cadre.width) * TAILLE, y: ((e.clientY - cadre.top) / cadre.height) * TAILLE };
     });
-    this.toile.addEventListener('mouseleave', () => (this.souris = null));
+    this.toile.addEventListener('mouseleave', () => {
+      this.souris = null;
+      this.glisse = null;
+    });
+    // Le zoom : la molette (autour du point sous le curseur), ou les deux boutons (autour du joueur au premier
+    // zoom, puis autour du milieu de la carte). On repart toujours de la vue d'ensemble.
+    this.zoom = 1;
+    this.foyer = { x: 0, z: 0 };
+    this.glisse = null;
+    this.toile.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        this.zoomer(e.deltaY < 0 ? 1.25 : 1 / 1.25, this.souris);
+      },
+      { passive: false },
+    );
+    // Cliquer et faire glisser déplace la carte (quand elle est zoomée).
+    this.toile.addEventListener('mousedown', (e) => {
+      if (e.button === 0 && this.zoom > 1) this.glisse = { x: e.clientX, y: e.clientY };
+    });
+    this.toile.addEventListener('mouseup', () => (this.glisse = null));
+    this.toile.addEventListener('mousemove', (e) => {
+      if (!this.glisse) return;
+      const cadre = this.toile.getBoundingClientRect();
+      const echelle = (((TAILLE / 2 - 6) / MONDE_MAX) * this.zoom * cadre.width) / TAILLE;
+      this.foyer.x += (e.clientX - this.glisse.x) / echelle;
+      this.foyer.z += (e.clientY - this.glisse.y) / echelle;
+      this.glisse = { x: e.clientX, y: e.clientY };
+      this.borner();
+    });
+    this.element.querySelector('.gc-zoom')!.addEventListener('click', (e) => {
+      const bouton = (e.target as HTMLElement).closest<HTMLElement>('[data-zoom]');
+      if (!bouton) return;
+      if (bouton.dataset.zoom === 'plus' && this.zoom === 1) {
+        // (Premier zoom au bouton : on vient sur le joueur, c'est lui qu'on cherche le plus souvent.)
+        this.foyer = { ...this.joueur };
+      }
+      this.zoomer(bouton.dataset.zoom === 'plus' ? 1.5 : 1 / 1.5, null);
+    });
+    this.borner();
     this.element.classList.remove('cache');
   }
 
@@ -129,10 +225,13 @@ export class GrandeCarte {
     this.temps += dt;
     const c = this.ctx;
     const centre = TAILLE / 2;
-    const echelle = (centre - 6) / MONDE_MAX;
+    this.joueur.x = vue.x;
+    this.joueur.z = vue.z;
+    const echelle = ((centre - 6) / MONDE_MAX) * this.zoom;
+    const foyer = this.foyer;
     // Même orientation que la mini-carte : en haut, le large devant la plage de départ.
-    const X = (x: number) => centre - x * echelle;
-    const Y = (z: number) => centre - z * echelle;
+    const X = (x: number) => centre - (x - foyer.x) * echelle;
+    const Y = (z: number) => centre - (z - foyer.z) * echelle;
     /** Trace la limite où l'éloignement de l'île vaut `rayon` : elle contourne ses deux lobes. */
     const limite = (rayon: number) => {
       c.beginPath();
@@ -174,8 +273,10 @@ export class GrandeCarte {
     c.arc(centre, centre, centre - 3, 0, Math.PI * 2);
     c.clip();
 
-    // Les trois zones, de la haute mer vers le bord.
-    disque(MONDE_MAX * 1.1, ZONES[2].couleur);
+    // Les trois zones, de la haute mer vers le bord. (La haute mer remplit tout le cadre : zoomée ou déplacée,
+    // la carte n'a pas de trou.)
+    c.fillStyle = ZONES[2].couleur;
+    c.fillRect(0, 0, TAILLE, TAILLE);
     disque(LARGE_MAX, ZONES[1].couleur);
     disque(BORD_MAX, ZONES[0].couleur);
     c.setLineDash([6, 5]);
@@ -253,13 +354,17 @@ export class GrandeCarte {
     c.fillText('🍽️', X(RESTAURANT.x), Y(RESTAURANT.z));
     c.fillText('⛵', X(CHANTIER.x), Y(CHANTIER.z));
     c.fillText('🏆', X(CONCOURS.x), Y(CONCOURS.z) - 9);
+    c.fillText('📷', X(EXPLORATION.x), Y(EXPLORATION.z));
+    c.fillText('📋', X(PANNEAU_PROJETS.x), Y(PANNEAU_PROJETS.z) + 9);
+    if (ILE.phare) c.fillText('🗼', X(PHARE.x), Y(PHARE.z));
+    if (ILE.aquarium) c.fillText('🐠', X(AQUARIUM.x), Y(AQUARIUM.z));
     c.fillText('🐟', X(ATELIER.x), Y(ATELIER.z));
     c.fillText('🏠', X(MAISON.x), Y(MAISON.z));
 
     // Le nom des zones, en haut de chaque anneau.
-    texte(NOMS_ZONES.bord, centre, centre - ((RAYON_RIVAGE + BORD_MAX) / 2) * echelle - 4, 12);
-    texte(NOMS_ZONES.large, centre, centre - ((BORD_MAX + LARGE_MAX) / 2) * echelle);
-    texte(NOMS_ZONES.hauteMer, centre, centre - ((LARGE_MAX + MONDE_MAX) / 2) * echelle);
+    texte(NOMS_ZONES.bord, X(0), Y(0) - ((RAYON_RIVAGE + BORD_MAX) / 2) * echelle - 4, 12);
+    texte(NOMS_ZONES.large, X(0), Y(0) - ((BORD_MAX + LARGE_MAX) / 2) * echelle);
+    texte(NOMS_ZONES.hauteMer, X(0), Y(0) - ((LARGE_MAX + MONDE_MAX) / 2) * echelle);
 
     // Les remous : des bons coins, qui battent doucement pour attirer l'œil.
     const battement = 0.5 + 0.5 * Math.sin(this.temps * 3);
@@ -274,26 +379,27 @@ export class GrandeCarte {
       cercle(x, y, 3.5);
     }
 
-    // Les bancs à portée du sonar : plus le point est gros, plus il y a de poissons.
+    // Les poissons à portée du sonar, un par un, comme sur le radar : leur taille, leur rareté et le poisson
+    // secret, selon ce que sait dire le sonar.
     c.strokeStyle = 'rgba(140,255,190,0.6)';
     c.lineWidth = 1.5;
     cercle(X(vue.x), Y(vue.z), vue.portee * echelle);
+    const zoomPoissons = Math.min(1.6, 0.75 + 0.12 * this.zoom);
     for (const b of this.bancs.liste) {
-      if (Math.hypot(b.x - vue.x, b.z - vue.z) > vue.portee) continue;
-      const n = this.bancs.reperes(b).length;
-      if (!n) continue;
-      c.fillStyle = b.zone === 'bord' ? '#aaffaa' : b.zone === 'large' ? '#ffe864' : '#ffa55f';
-      c.shadowColor = c.fillStyle;
-      c.shadowBlur = 8;
-      c.beginPath();
-      c.arc(X(b.x), Y(b.z), 2.5 + Math.min(5, Math.sqrt(n)), 0, Math.PI * 2);
-      c.fill();
-      c.shadowBlur = 0;
+      if (Math.hypot(b.x - vue.x, b.z - vue.z) > vue.portee + 20) continue;
+      const teinte = teinteZone(b.zone);
+      for (const p of this.bancs.reperes(b)) {
+        if (Math.hypot(p.x - vue.x, p.z - vue.z) > vue.portee) continue;
+        dessinerPoissonSonar(c, X(p.x), Y(p.z), p, vue, 1, zoomPoissons, teinte, this.temps);
+      }
     }
 
     // Les bateaux.
     for (const b of vue.bateaux) dessinerBateau(c, X(b.x), Y(b.z), 17);
     for (const a of vue.autres ?? []) dessinerPecheur(c, X(a.x), Y(a.z), 5, a.couleur, a.nom);
+    // La chasse au trésor : la zone (ou la croix) de la carte, et la bouteille qui attend sur la plage.
+    if (vue.tresor) dessinerTresor(c, X(vue.tresor.x), Y(vue.tresor.z), vue.tresor.rayon * echelle, 7);
+    if (vue.bouteille) dessinerBouteille(c, X(vue.bouteille.x), Y(vue.bouteille.z), vue.bouteille.rayon * echelle, this.temps, 7);
 
     // Toi : une flèche qui pointe là où tu regardes.
     c.save();
@@ -332,8 +438,8 @@ export class GrandeCarte {
     let pointe = '';
     const s = this.souris;
     if (s && Math.hypot(s.x - centre, s.y - centre) < centre - 3) {
-      const mx = (centre - s.x) / echelle;
-      const mz = (centre - s.y) / echelle;
+      const mx = foyer.x + (centre - s.x) / echelle;
+      const mz = foyer.z + (centre - s.y) / echelle;
       const distance = Math.hypot(mx - vue.x, mz - vue.z);
       c.setLineDash([5, 4]);
       c.lineWidth = 1.5;

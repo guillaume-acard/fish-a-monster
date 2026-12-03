@@ -2,7 +2,7 @@
 // autour du pêcheur, se pose parfois sur un rocher… et, par moments, plonge pour attraper un poisson du banc —
 // quelquefois juste sous le nez du pêcheur, avant qu'il ait pu le prendre.
 import * as THREE from 'three';
-import { battreAiles, creerMouette } from './fishmodel';
+import { battreAiles, creerMouette, mandibule } from './fishmodel';
 import { assembler, boite, boule, cylindre } from './outils3d';
 import type { Banc, Bancs, Individu } from './shoals';
 import { hauteurTerrain } from './world';
@@ -16,10 +16,10 @@ export const REGLAGES_PELICANS = {
   sejourMin: 70,
   sejourMax: 140,
   /** Secondes entre deux « idées » pendant une visite (plonger ou se poser). */
-  ideeMin: 16,
-  ideeMax: 34,
+  ideeMin: 26,
+  ideeMax: 50,
   /** Part des idées qui sont un plongeon (le reste : aller se poser sur un rocher). */
-  partPlongeon: 0.6,
+  partPlongeon: 0.35,
   /** Jusqu'où (m) il repère un poisson autour du pêcheur (ou de son bouchon). */
   rayonChasse: 55,
   taille: 2.3,
@@ -52,6 +52,9 @@ interface Pelican {
   t: number;
 }
 
+/** Le bec et la poche : une matière lisse, à part (celle du décor verrait du bois dans ces orangés). */
+const MAT_BEC = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 25, specular: 0x332211 });
+
 /** Un pélican : le corps d'un grand oiseau de mer, avec le long bec et sa poche orange. Le bec vers +x. */
 function creerPelican(): { oiseau: THREE.Group; pattes: THREE.Object3D } {
   const oiseau = creerMouette(false);
@@ -59,14 +62,14 @@ function creerPelican(): { oiseau: THREE.Group; pattes: THREE.Object3D } {
     // Le cou, plus long et replié en S, et la tête un peu en arrière.
     boule(0xfafafa, 0.07, 0.3, 0.1, 0, 1.25, 1.1, 0.85),
     // La mandibule du dessus, longue et droite, terminée par un petit crochet.
-    boite(0xf2c14e, 0.44, 0.028, 0.05, 0.56, 0.085, 0),
-    boule(0xe07a1f, 0.022, 0.78, 0.075, 0, 1, 1.1, 0.9),
+    mandibule(0xf2c14e, 0.46, 0.024, 0.034, 0.02, true, 0.34, 0.09),
+    mandibule(0xe9b23c, 0.44, 0.012, 0.03, 0, false, 0.34, 0.082),
     // La poche : un sac souple, orange, pendu sous le bec.
     boule(0xf08a24, 1, 0.53, 0.035, 0, 0.21, 0.07, 0.036),
     boule(0xf4a03a, 1, 0.47, 0.02, 0, 0.13, 0.07, 0.04),
     // Une petite huppe à l'arrière du crâne.
     boule(0xf1e3b0, 0.03, 0.2, 0.15, 0, 1.6, 0.6, 0.7),
-  ]);
+  ], MAT_BEC);
   bec.castShadow = false;
   oiseau.add(bec);
   const pattes = assembler(
@@ -158,7 +161,7 @@ export class Pelicans {
           m.z = jz + Math.cos(a) * 270;
           m.y = hasard(14, 20);
           m.cap = Math.atan2(-(jz - m.z), jx - m.x);
-          m.vitesse = 9;
+          m.vitesse = 11;
           m.cible.set(jx + hasard(-40, 40), hasard(10, 15), jz + hasard(-40, 40));
           m.sejour = hasard(R.sejourMin, R.sejourMax);
           m.chrono = hasard(R.ideeMin, R.ideeMax) * 0.7;
@@ -181,7 +184,7 @@ export class Pelicans {
 
       if (m.etat === 'vol' || m.etat === 'depart') {
         virer(1.1);
-        m.vitesse += (8.5 - m.vitesse) * Math.min(1, dt * 1.5);
+        m.vitesse += (11 - m.vitesse) * Math.min(1, dt * 1.5);
         m.y += (m.cible.y - m.y) * Math.min(1, dt * 0.5);
         m.pique += (0 - m.pique) * Math.min(1, dt * 3);
         // Un pélican plane beaucoup : quelques coups d'ailes lents, puis de longues glissades.

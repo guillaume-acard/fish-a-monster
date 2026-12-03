@@ -6,6 +6,36 @@ export interface PoissonPris {
   prix: number;
 }
 
+/** La chasse au trésor : des bouteilles à la mer apportent, morceau par morceau, la carte d'un trésor enterré. */
+export interface EtatTresor {
+  /** Morceaux de carte déjà trouvés (0 à 3). */
+  morceaux: number;
+  /** La bouteille échouée sur la plage, à ramasser (null s'il n'y en a pas en ce moment). */
+  bouteille: { x: number; z: number } | null;
+  /** L'heure du jeu (comptée depuis le premier jour) à laquelle la prochaine bouteille s'échouera. */
+  prochaine: number;
+  /** Là où le trésor est enterré (connu du jeu dès le premier morceau ; la carte le précise peu à peu). */
+  lieu: { x: number; z: number } | null;
+}
+
+/** La commande du jour du cuisinier : tant de poissons d'une espèce, à livrer avant le soir. */
+export interface Commande {
+  /** Le jour où elle a été passée (elle ne vaut que ce jour-là). */
+  jour: number;
+  espece: string;
+  nombre: number;
+  livres: number;
+  /** Ce que le chef ajoute au prix des poissons quand la commande est complète. */
+  prime: number;
+  faite: boolean;
+}
+
+/** La meilleure photo prise d'un animal : sa note, et quand elle a été prise. (L'image, elle, est rangée à part.) */
+export interface FichePhoto {
+  etoiles: number;
+  jour: number;
+}
+
 export interface Partie {
   version: 1;
   nom: string;
@@ -26,6 +56,14 @@ export interface Partie {
   sonar: string;
   /** Sac porté (identifiant) : il fixe le poids de poisson qu'on peut emporter. */
   sac: string;
+  /** Outils achetés à la boutique de pêche (la pelle, pour déterrer les trésors). */
+  outils: string[];
+  /** La chasse au trésor en cours (bouteilles à la mer, carte, lieu où creuser). */
+  tresor: EtatTresor;
+  /** La commande du jour du cuisinier (null tant qu'il n'en a pas passé). */
+  commande: Commande | null;
+  /** L'album : pour chaque animal déjà photographié, sa meilleure photo. */
+  photos: Record<string, FichePhoto>;
   /** Chapeaux achetés, et celui qu'on porte. */
   chapeaux: string[];
   chapeau: string;
@@ -38,14 +76,21 @@ export interface Partie {
   /** Chaque poisson attrapé (pour les statistiques), du plus ancien au plus récent. */
   historique: { id: string; poids: number }[];
   /** Compteurs pour les statistiques. */
-  stats: { prises: number; relachees: number; cassees: number; echappees: number; volees: number; pieces: number; kilos: number };
+  stats: { prises: number; relachees: number; cassees: number; echappees: number; volees: number; pieces: number; kilos: number; tresors: number; commandes: number; photos: number };
   /** Badges de pêcheur déjà gagnés (identifiants). */
   badges: string[];
+  /** Le carnet du pêcheur, jour par jour (clé : le numéro du jour) : ses prises par rareté, le chemin parcouru à
+   * pied et en bateau (en mètres) et l'argent gagné. */
+  journal: Record<string, JourDuCarnet>;
   /** Le vendeur de bateaux a-t-il ouvert la barrière du ponton ? */
   pontonOuvert: boolean;
   inventaire: PoissonPris[];
   /** Les poissons naturalisés, accrochés aux murs de la maison (du plus ancien au plus récent). */
   trophees: { id: string; poids: number }[];
+  /** Les projets de l'île déjà financés (grand ponton, galerie, phare, aquarium). */
+  amenagements: string[];
+  /** Le dernier jour où l'aquarium a versé sa recette. */
+  jourAquarium: number;
   /** Poissons déjà attrapés : nombre de prises et poids record. */
   collection: Record<string, { n: number; record: number }>;
   position: { x: number; z: number; lacet: number };
@@ -60,6 +105,19 @@ export interface Partie {
   date: string;
 }
 
+export interface JourDuCarnet {
+  prises: Record<string, number>;
+  pied: number;
+  bateau: number;
+  gains: number;
+}
+
+/** La page du carnet pour ce jour-là (créée vide si besoin). */
+export function pageDuJour(partie: Partie, jour = partie.jour): JourDuCarnet {
+  partie.journal ??= {};
+  return (partie.journal[jour] ??= { prises: {}, pied: 0, bateau: 0, gains: 0 });
+}
+
 export interface Options {
   /** Volume des bruitages (et du bruit de la mer). */
   volume: number;
@@ -68,6 +126,22 @@ export interface Options {
   sensibilite: number;
   /** Le jeu s'ouvre en plein écran (sinon dans une fenêtre). */
   pleinEcran: boolean;
+  /** Graphismes : le niveau choisi (ou « perso » quand on a touché aux réglages un par un). */
+  qualite: Qualite;
+  /** Part de la définition de l'écran à laquelle l'image est calculée (0,5 à 1). */
+  resolution: number;
+  /** Finesse des ombres : 0 = aucune, 1 = simples, 2 = fines, 3 = très fines. */
+  ombres: number;
+  /** Jusqu'où l'on dessine l'herbe, les fleurs et les coquillages : 0 = tout près, 1 = moyen, 2 = loin. */
+  details: number;
+  /** Ombres douces dans les recoins, halo lumineux, bords lissés. */
+  occlusion: boolean;
+  halo: boolean;
+  lissage: boolean;
+  /** Nombre maximal d'images par seconde (0 = autant que l'écran en affiche). */
+  imagesMax: number;
+  /** Affiche le nombre d'images par seconde dans un coin. */
+  compteur: boolean;
   /** Multijoueur : l'identifiant secret de ce joueur (c'est lui qui retrouve son pêcheur sur un serveur). */
   idJoueur: string;
   /** Multijoueur : le nom de pêcheur et la dernière adresse saisis. */
@@ -84,8 +158,28 @@ export interface ServeurTrouve {
   version: string;
 }
 
+export type Qualite = 'basse' | 'moyenne' | 'haute' | 'perso';
+/** Ce que règle chaque niveau de qualité. */
+export const QUALITES: Record<Exclude<Qualite, 'perso'>, Pick<Options, 'resolution' | 'ombres' | 'details' | 'occlusion' | 'halo' | 'lissage'>> = {
+  basse: { resolution: 0.7, ombres: 1, details: 0, occlusion: false, halo: false, lissage: false },
+  moyenne: { resolution: 0.85, ombres: 2, details: 1, occlusion: false, halo: true, lissage: true },
+  haute: { resolution: 1, ombres: 3, details: 2, occlusion: true, halo: true, lissage: true },
+};
+
 export const NB_EMPLACEMENTS = 5;
-export const OPTIONS_DEFAUT: Options = { volume: 0.6, volumeMusique: 0.3, sensibilite: 1, pleinEcran: true, idJoueur: '', nomMulti: '', adresseMulti: '' };
+export const OPTIONS_DEFAUT: Options = {
+  volume: 0.6,
+  volumeMusique: 0.3,
+  sensibilite: 1,
+  pleinEcran: true,
+  qualite: 'haute',
+  ...QUALITES.haute,
+  imagesMax: 60,
+  compteur: false,
+  idJoueur: '',
+  nomMulti: '',
+  adresseMulti: '',
+};
 
 interface Natif {
   lire(nom: string): Promise<string | null>;
@@ -146,17 +240,25 @@ export function nouvellePartie(nom: string): Partie {
     leurre: 'hamecon',
     sonar: 'oeil',
     sac: 'seau',
+    outils: [],
+    // (La première bouteille arrive vite : c'est elle qui lance la chasse au trésor.)
+    tresor: { morceaux: 0, bouteille: null, prochaine: 10, lieu: null },
+    commande: null,
+    photos: {},
     chapeaux: ['paille'],
     chapeau: 'paille',
     heure: 8,
     jour: 1,
     vent: { angle: 0.8, force: 0.22 },
     historique: [],
-    stats: { prises: 0, relachees: 0, cassees: 0, echappees: 0, volees: 0, pieces: 0, kilos: 0 },
+    stats: { prises: 0, relachees: 0, cassees: 0, echappees: 0, volees: 0, pieces: 0, kilos: 0, tresors: 0, commandes: 0, photos: 0 },
     badges: [],
+    journal: {},
     pontonOuvert: false,
     inventaire: [],
     trophees: [],
+    amenagements: [],
+    jourAquarium: 0,
     collection: {},
     position: { x: 0, z: 48, lacet: Math.PI },
     positionsBateaux: {},
@@ -192,6 +294,7 @@ export function completerPartie(brut: any): Partie | null {
   if (!brut || typeof brut !== 'object' || typeof brut.argent !== 'number') return null;
   // On complète avec les valeurs par défaut pour rester compatible avec d'anciennes sauvegardes.
   const partie: Partie = { ...nouvellePartie(String(brut.nom ?? '')), ...brut };
+  if (!partie.journal || typeof partie.journal !== 'object') partie.journal = {};
   // Anciennes sauvegardes : la place des bateaux n'était pas enregistrée (ils revenaient au ponton à chaque
   // chargement, et l'on pouvait se retrouver à pied sur un îlot, sans bateau). On repart de la plage du départ,
   // tous les bateaux au ponton.
@@ -215,11 +318,71 @@ export function completerPartie(brut: any): Partie | null {
   if (typeof brut.stats?.kilos !== 'number') partie.stats.kilos = partie.historique.reduce((somme, h) => somme + h.poids, 0);
   if (!Array.isArray(partie.badges)) partie.badges = [];
   if (!Array.isArray(partie.trophees)) partie.trophees = [];
+  partie.amenagements = Array.isArray(brut.amenagements) ? brut.amenagements.filter((a: unknown): a is string => typeof a === 'string') : [];
+  if (typeof brut.jourAquarium !== 'number' || !Number.isFinite(brut.jourAquarium)) partie.jourAquarium = 0;
   // Anciennes sauvegardes : les jours n'étaient pas comptés. On les retrouve d'après le temps de jeu
   // (une journée entière dure un peu moins de douze minutes).
   if (typeof brut.jour !== 'number' || !(brut.jour >= 1)) partie.jour = 1 + Math.floor((partie.temps || 0) / 710);
   if (typeof brut.pontonOuvert !== 'boolean') partie.pontonOuvert = partie.bateaux.length > 0;
+  // Anciennes sauvegardes : ni outils, ni chasse au trésor, ni commandes du chef. La première bouteille
+  // s'échouera peu après la reprise de la partie.
+  if (!Array.isArray(partie.outils)) partie.outils = [];
+  const point = (p: unknown): p is { x: number; z: number } =>
+    !!p && typeof p === 'object' && Number.isFinite((p as { x: number }).x) && Number.isFinite((p as { z: number }).z);
+  const t = brut.tresor;
+  const maintenant = (partie.jour - 1) * 24 + partie.heure;
+  partie.tresor =
+    t && typeof t === 'object'
+      ? {
+          morceaux: Math.min(3, Math.max(0, Math.round(Number(t.morceaux) || 0))),
+          bouteille: point(t.bouteille) ? { x: t.bouteille.x, z: t.bouteille.z } : null,
+          prochaine: Number.isFinite(t.prochaine) ? t.prochaine : maintenant + 1,
+          lieu: point(t.lieu) ? { x: t.lieu.x, z: t.lieu.z } : null,
+        }
+      : { morceaux: 0, bouteille: null, prochaine: maintenant + 1, lieu: null };
+  const c = brut.commande;
+  partie.commande =
+    c && typeof c === 'object' && typeof c.espece === 'string' && Number(c.nombre) >= 1
+      ? { jour: Number(c.jour) || 0, espece: c.espece, nombre: Math.round(c.nombre), livres: Math.max(0, Math.round(Number(c.livres) || 0)), prime: Math.max(0, Math.round(Number(c.prime) || 0)), faite: c.faite === true }
+      : null;
+  // Anciennes sauvegardes : pas d'album photo.
+  const photos: Record<string, FichePhoto> = {};
+  if (brut.photos && typeof brut.photos === 'object') {
+    for (const [id, f] of Object.entries(brut.photos as Record<string, { etoiles?: unknown; jour?: unknown }>)) {
+      const etoiles = Math.round(Number(f?.etoiles));
+      if (etoiles >= 1 && etoiles <= 3) photos[id] = { etoiles, jour: Math.max(1, Math.round(Number(f?.jour) || 1)) };
+    }
+  }
+  partie.photos = photos;
   return partie;
+}
+
+/**
+ * Les images de l'album photo, rangées à part de la partie (elles pèsent bien plus lourd qu'elle, et en
+ * multijoueur la partie voyage sans cesse vers le serveur) : une image par animal, sous la forme d'une adresse
+ * « data: ». `cle` : l'emplacement de la partie, ou le nom du serveur en multijoueur.
+ */
+export async function lireImagesPhotos(cle: string): Promise<Record<string, string>> {
+  try {
+    const texte = await lire(`photos-${cle}`);
+    const brut = texte ? JSON.parse(texte) : null;
+    const images: Record<string, string> = {};
+    if (brut && typeof brut === 'object') {
+      for (const [id, image] of Object.entries(brut)) if (typeof image === 'string' && image.startsWith('data:image/')) images[id] = image;
+    }
+    return images;
+  } catch {
+    return {};
+  }
+}
+
+export async function ecrireImagesPhotos(cle: string, images: Record<string, string>): Promise<void> {
+  try {
+    if (Object.keys(images).length) await ecrire(`photos-${cle}`, JSON.stringify(images));
+    else await supprimer(`photos-${cle}`);
+  } catch (err) {
+    console.error('Album photo impossible à enregistrer', err);
+  }
 }
 
 export async function ecrirePartie(emplacement: number, partie: Partie): Promise<void> {
@@ -229,6 +392,7 @@ export async function ecrirePartie(emplacement: number, partie: Partie): Promise
 
 export async function supprimerPartie(emplacement: number): Promise<void> {
   await supprimer(fichierPartie(emplacement));
+  await supprimer(`photos-${emplacement}`).catch(() => {});
 }
 
 export async function lireOptions(): Promise<Options> {
@@ -241,6 +405,15 @@ export async function lireOptions(): Promise<Options> {
       volumeMusique: borne(Number(brut.volumeMusique), 0, 1, OPTIONS_DEFAUT.volumeMusique),
       sensibilite: borne(Number(brut.sensibilite), 0.2, 3, OPTIONS_DEFAUT.sensibilite),
       pleinEcran: brut.pleinEcran !== false,
+      qualite: ['basse', 'moyenne', 'haute', 'perso'].includes(brut.qualite) ? brut.qualite : OPTIONS_DEFAUT.qualite,
+      resolution: borne(Number(brut.resolution), 0.5, 1, OPTIONS_DEFAUT.resolution),
+      ombres: Math.round(borne(Number(brut.ombres), 0, 3, OPTIONS_DEFAUT.ombres)),
+      details: Math.round(borne(Number(brut.details), 0, 2, OPTIONS_DEFAUT.details)),
+      occlusion: typeof brut.occlusion === 'boolean' ? brut.occlusion : OPTIONS_DEFAUT.occlusion,
+      halo: typeof brut.halo === 'boolean' ? brut.halo : OPTIONS_DEFAUT.halo,
+      lissage: typeof brut.lissage === 'boolean' ? brut.lissage : OPTIONS_DEFAUT.lissage,
+      imagesMax: [0, 30, 60, 120].includes(Number(brut.imagesMax)) ? Number(brut.imagesMax) : OPTIONS_DEFAUT.imagesMax,
+      compteur: brut.compteur === true,
       idJoueur: typeof brut.idJoueur === 'string' && /^[a-z0-9-]{8,48}$/.test(brut.idJoueur) ? brut.idJoueur : '',
       nomMulti: typeof brut.nomMulti === 'string' ? brut.nomMulti.slice(0, 20) : '',
       adresseMulti: typeof brut.adresseMulti === 'string' ? brut.adresseMulti.slice(0, 60) : '',

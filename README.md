@@ -13,8 +13,8 @@ Page d'accueil : https://guillaume-acard.github.io/fish-a-monster/ (télécharge
 - **Site (GitHub Pages)** : chaque push sur `main` construit la page d'accueil (`site/index.html`) et la version web du jeu (dans `jouer/`), puis les déploie.
 - **Application de bureau** : mettre à jour `version` dans `package.json`, puis pousser un tag correspondant :
   ```bash
-  git tag v0.1.1
-  git push origin v0.1.1
+  git tag v0.3.0
+  git push origin v0.3.0
   ```
   Le workflow « Release desktop app » construit les installateurs Windows, macOS et Linux et les publie dans une GitHub Release. Les boutons de la page d'accueil pointent toujours vers la dernière version.
 
@@ -36,7 +36,7 @@ Dans le navigateur, les parties sont sauvegardées dans le `localStorage` ; sous
 
 ## Commandes
 
-ZQSD ou flèches : se déplacer · Maj : courir · Espace : sauter (et ramener la ligne en pêchant) · Souris : regarder · E : agir / pêcher · I : inventaire · M : carte · R : équipement · F11 : plein écran
+ZQSD (AZERTY) / WASD (QWERTY) ou flèches : se déplacer · Maj : courir · Espace : sauter (et ramener la ligne en pêchant) · Souris : regarder · E : agir / pêcher · I : inventaire · M : carte · R : équipement · F : creuser (avec la pelle) · Q (QWERTY) / A (AZERTY) : appareil photo (molette : zoom, clic : photo) · L : album photo · F11 : plein écran
 
 ## Outils
 

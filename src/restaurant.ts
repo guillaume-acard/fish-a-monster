@@ -2,6 +2,7 @@
 import type { Sons } from './audio';
 import { RARETES, especeParId, formaterArgent, formaterPoids, tailleDe } from './fish';
 import { bonusVente, prixDeVente } from './badges';
+import { HEURE_LIMITE, commandeDuJour, etatCommande, libelleCommande, livrerCommande, poissonsPourLaCommande } from './commandes';
 import type { Partie } from './save';
 import { echapper, el } from './ui';
 import { vignettePoisson } from './vignettes';
@@ -17,6 +18,8 @@ export interface ContexteRestaurant {
 export class Restaurant {
   ouvert = false;
   private racine = el('restaurant');
+  /** Ce que le chef vient de dire en recevant une livraison (effacé à la fermeture). */
+  private merci = '';
 
   constructor(private ctx: ContexteRestaurant) {
     this.racine.addEventListener('click', (e) => {
@@ -28,6 +31,7 @@ export class Restaurant {
 
   ouvrir(): void {
     this.ouvert = true;
+    this.merci = '';
     this.racine.classList.remove('cache');
     this.rendre();
   }
@@ -56,6 +60,21 @@ export class Restaurant {
         }
         break;
       }
+      case 'livrer': {
+        const livraison = livrerCommande(partie);
+        if (!livraison.livres) {
+          sons.refus();
+          break;
+        }
+        if (livraison.complete) {
+          sons.prise();
+          this.merci = `« Parfait, la commande est complète ! » Il te paie 🪙 ${formaterArgent(livraison.gain)} pour les poissons, et 🪙 ${formaterArgent(livraison.prime)} de prime.`;
+        } else {
+          sons.piece();
+          this.merci = `« Merci ! Il m’en faut encore. » Il te paie 🪙 ${formaterArgent(livraison.gain)}.`;
+        }
+        break;
+      }
       case 'vendre-tout': {
         const gain = partie.inventaire.reduce((somme, p) => somme + prixDeVente(partie, p.prix), 0);
         partie.argent += gain;
@@ -78,9 +97,39 @@ export class Restaurant {
         <span class="prix" style="font-size:20px;color:#ffd166">🪙 ${formaterArgent(partie.argent)}</span>
         <button class="discret" data-action="fermer">Fermer (Échap)</button>
       </div>
-      <div class="defilant">${this.rendreVente(partie)}</div>`;
+      <div class="defilant">${this.rendreCommande(partie)}${this.rendreVente(partie)}</div>`;
     const zone = this.racine.querySelector('.defilant');
     if (zone) zone.scrollTop = defilement;
+  }
+
+  /** L'ardoise du chef : la commande du jour, où on en est, et le bouton pour la livrer. */
+  private rendreCommande(partie: Partie): string {
+    const c = commandeDuJour(partie);
+    const merci = this.merci ? `<div class="commande-merci">👨‍🍳 ${echapper(this.merci)}</div>` : '';
+    if (!c) {
+      return `<div class="commande vide-commande"><div class="grandit"><span class="nom">📋 Commande du jour</span>
+        <div class="detail">Le chef écrit sa commande sur l’ardoise chaque matin, à 6 h. Reviens demain !</div></div></div>`;
+    }
+    const e = especeParId(c.espece);
+    const etat = etatCommande(partie);
+    const prets = poissonsPourLaCommande(partie);
+    const image = e ? `<img class="vignette" style="border-color:${RARETES[e.rarete].couleur}" src="${vignettePoisson(e.id)}" alt="">` : '';
+    const suite =
+      etat === 'faite'
+        ? '<div class="prix" style="color:#7ee2a0">Livrée ✔</div>'
+        : etat === 'trop-tard'
+          ? '<div class="prix" style="color:#ff9b9b">Trop tard</div>'
+          : `<div class="prix">Prime 🪙 ${formaterArgent(c.prime)}</div>
+             <button data-action="livrer" ${prets ? '' : 'disabled'}>${prets ? `Livrer ${prets} poisson${prets > 1 ? 's' : ''}` : 'Rien à livrer'}</button>`;
+    const detail =
+      etat === 'faite'
+        ? 'Commande livrée : le chef est ravi. Il en passera une autre demain matin.'
+        : etat === 'trop-tard'
+          ? `Il fallait livrer avant ${HEURE_LIMITE} h : le service du soir a commencé. Une nouvelle commande demain matin !`
+          : `À livrer avant ${HEURE_LIMITE} h · ${c.livres} / ${c.nombre} livré${c.livres > 1 ? 's' : ''}. Chaque poisson est payé à son prix ; la prime tombe quand la commande est complète.`;
+    return `${merci}<div class="ligne commande ${etat}">${image}
+      <div class="grandit"><span class="nom">📋 Commande du jour : ${echapper(libelleCommande(c))}</span>
+      <div class="detail">${detail}</div></div>${suite}</div>`;
   }
 
   private rendreVente(partie: Partie): string {

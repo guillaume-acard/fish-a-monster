@@ -1,7 +1,8 @@
 // La mini-carte : l'île vue de dessus, la position du joueur et le sonar.
 // Une onde part du joueur à intervalles réguliers ; quand elle passe sur un banc de poissons
 // à portée, il s'allume un instant sur la carte (plus le point est gros, plus il y a de poissons).
-import type { Banc, Bancs, Repere } from './shoals';
+import type { Rarete } from './fish';
+import type { Banc, Bancs, Individu, Repere } from './shoals';
 import { BORD_MAX, BOUTIQUE, ILOTS, LARGE_MAX, LOBE2, LOBE3, MAISON, MONDE_MAX, PONT, PONTONS, RAYON_RIVAGE, RESTAURANT, contourIle, formeIle, rayonZone } from './world';
 
 /** Le tour de l'île (ses deux lobes), calculé une fois : l'écume juste au large du rivage, puis le sable. */
@@ -13,6 +14,100 @@ const TAILLE = 200;
 const TAILLE_VENT = 32;
 const PERIODE = 2.8; // secondes entre deux ondes du sonar
 
+/** La classe de taille d'un poisson, d'après son poids : l'échelle de son dessin sur le sonar. */
+export function classeTaille(poids: number): { nom: string; echelle: number } {
+  if (poids < 1) return { nom: 'petit', echelle: 0.6 };
+  if (poids < 10) return { nom: 'moyen', echelle: 0.95 };
+  if (poids < 100) return { nom: 'gros', echelle: 1.35 };
+  return { nom: 'énorme', echelle: 1.85 };
+}
+
+/** La couleur du cercle de rareté (rien pour un poisson commun). */
+export const COULEURS_RARETE: Partial<Record<Rarete, string>> = {
+  rare: '#4cc9f0',
+  legendaire: '#c77dff',
+  mythique: '#ff4d6d',
+};
+
+/** La teinte d'un poisson repéré, selon la zone de son banc (vert au bord, jaune au large, orange en haute mer). */
+export function teinteZone(zone: string): string {
+  return zone === 'bord' ? '170,255,170' : zone === 'large' ? '255,232,100' : '255,165,95';
+}
+
+/**
+ * Un poisson repéré, en (x, y) sur une carte : un petit poisson tourné dans le sens où il nage. Avec un sonar, sa
+ * taille dit son poids ; les meilleurs l'entourent d'un cercle de la couleur de sa rareté, et le sonar des abysses
+ * marque le poisson secret d'un repère doré qui bat.
+ */
+export function dessinerPoissonSonar(
+  c: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  p: Repere,
+  vue: { taille?: boolean; rarete?: boolean; secret?: boolean },
+  opacite: number,
+  zoom: number,
+  teinte: string,
+  temps: number,
+): void {
+  const rarete = p.individu.espece.rarete;
+  const taille = zoom * (vue.taille ? classeTaille(p.individu.poids).echelle : 0.8);
+  const secret = !!vue.secret && rarete === 'secret';
+  if (secret) {
+    const bat = 0.5 + 0.5 * Math.sin(temps * 5);
+    c.save();
+    c.strokeStyle = 'rgb(255,214,10)';
+    c.lineWidth = 2;
+    c.shadowColor = 'rgba(255,214,10,0.9)';
+    c.shadowBlur = 8;
+    for (const [r, a] of [[9 + 3 * bat, 1], [15 + 4 * bat, 0.45]]) {
+      c.globalAlpha = a * opacite;
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.stroke();
+    }
+    c.restore();
+  } else if (vue.rarete && COULEURS_RARETE[rarete]) {
+    c.save();
+    c.strokeStyle = COULEURS_RARETE[rarete]!;
+    c.globalAlpha = opacite;
+    c.lineWidth = 1.4;
+    c.beginPath();
+    c.arc(x, y, 5 * taille + 1.5, 0, Math.PI * 2);
+    c.stroke();
+    c.restore();
+  }
+  const couleur = secret ? '255,214,10' : teinte;
+  c.save();
+  c.translate(x, y);
+  // Le poisson est dessiné la tête en haut, puis tourné dans le sens où il nage.
+  c.rotate(Math.atan2(-Math.sin(p.cap), Math.cos(p.cap)));
+  c.scale(taille, taille);
+  c.shadowColor = `rgba(${couleur},${opacite})`;
+  c.shadowBlur = 5;
+  c.fillStyle = `rgba(${couleur},${opacite})`;
+  c.beginPath();
+  c.ellipse(0, -1, 2.1, 4, 0, 0, Math.PI * 2);
+  c.fill();
+  c.beginPath();
+  c.moveTo(0, 2.2);
+  c.lineTo(2.6, 6);
+  c.lineTo(-2.6, 6);
+  c.closePath();
+  c.fill();
+  c.restore();
+}
+
+/**
+ * Le radar ne s'élargit pas au-delà de ce rayon (en mètres) : plus loin, les poissons deviendraient des points
+ * illisibles. Les sonars qui portent plus loin ont, à la place, un radar un peu plus grand.
+ */
+const VUE_MAX = 150;
+/** Le côté du radar (en points de l'écran) selon la portée du sonar. */
+function tailleRadar(portee: number): number {
+  return portee >= 400 ? 260 : portee >= 200 ? 240 : portee >= 120 ? 220 : TAILLE;
+}
+
 export interface VueCarte {
   x: number;
   z: number;
@@ -23,12 +118,90 @@ export interface VueCarte {
   nomSonar: string;
   /** Vrai pour un sonar : il repère par ondes. Faux à l'œil ou aux lunettes : on voit les poissons en direct. */
   onde: boolean;
+  /** Ce que le sonar sait dire des poissons : leur taille, leur rareté, et s'il y a un poisson secret. */
+  taille?: boolean;
+  rarete?: boolean;
+  secret?: boolean;
   bateaux: { x: number; z: number }[];
   remous: { x: number; z: number; rayon: number }[];
   /** Où est l'appât quand la ligne est lancée (un petit point rouge sur la carte). */
   appat?: { x: number; z: number } | null;
   /** Multijoueur : où sont les autres pêcheurs. */
   autres?: { x: number; z: number; nom: string; couleur: string }[];
+  /** La zone de plage où s'est échouée la bouteille, s'il y en a une (la carte ne dit pas où exactement). */
+  bouteille?: { x: number; z: number; rayon: number } | null;
+  /** Le trésor d'après la carte : une zone où chercher (`rayon` en mètres), ou la croix elle-même (rayon 0). */
+  tresor?: { x: number; z: number; rayon: number } | null;
+}
+
+/**
+ * La bouteille à la mer sur une carte : une zone verte en pointillés, qui bat doucement pour attirer l'œil, avec
+ * une petite bouteille au milieu. La carte ne dit pas où elle est exactement : il faut la chercher sur la plage.
+ */
+export function dessinerBouteille(c: CanvasRenderingContext2D, x: number, y: number, rayon: number, temps: number, taille = 6): void {
+  const battement = 0.5 + 0.5 * Math.sin(temps * 3);
+  c.save();
+  c.fillStyle = `rgba(63,191,138,${0.12 + 0.1 * battement})`;
+  c.strokeStyle = 'rgba(160,255,210,0.9)';
+  c.lineWidth = 1.5;
+  c.setLineDash([4, 3]);
+  c.beginPath();
+  c.arc(x, y, Math.max(rayon, taille * 1.6), 0, Math.PI * 2);
+  c.fill();
+  c.stroke();
+  c.setLineDash([]);
+  // La petite bouteille : un goulot, un corps arrondi, un bouchon.
+  c.translate(x, y);
+  c.rotate(-0.5);
+  c.fillStyle = '#3fbf8a';
+  c.strokeStyle = '#ffffff';
+  c.lineWidth = 1.2;
+  c.beginPath();
+  c.roundRect(-taille * 0.38, -taille * 0.2, taille * 0.76, taille * 1.05, taille * 0.25);
+  c.rect(-taille * 0.16, -taille * 0.62, taille * 0.32, taille * 0.45);
+  c.fill();
+  c.stroke();
+  c.fillStyle = '#b5835a';
+  c.fillRect(-taille * 0.18, -taille * 0.8, taille * 0.36, taille * 0.22);
+  c.restore();
+}
+
+/** Le trésor sur une carte : une zone en pointillés rouges tant que la carte est incomplète, puis une croix. */
+export function dessinerTresor(c: CanvasRenderingContext2D, x: number, y: number, rayon: number, taille: number): void {
+  c.save();
+  if (rayon > 0) {
+    c.fillStyle = 'rgba(214,40,40,0.16)';
+    c.strokeStyle = 'rgba(214,40,40,0.95)';
+    c.lineWidth = 1.5;
+    c.setLineDash([4, 3]);
+    c.beginPath();
+    c.arc(x, y, Math.max(taille, rayon), 0, Math.PI * 2);
+    c.fill();
+    c.stroke();
+    c.setLineDash([]);
+    c.font = `bold ${Math.round(taille * 2.4)}px "Trebuchet MS", sans-serif`;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.lineWidth = 3;
+    c.strokeStyle = 'rgba(255,255,255,0.9)';
+    c.strokeText('?', x, y);
+    c.fillStyle = '#b3201f';
+    c.fillText('?', x, y);
+  } else {
+    // La croix : deux traits rouges bordés de blanc.
+    c.lineCap = 'round';
+    for (const [couleur, epaisseur] of [['#ffffff', taille * 0.95], ['#d62828', taille * 0.5]] as const) {
+      c.strokeStyle = couleur;
+      c.lineWidth = epaisseur;
+      c.beginPath();
+      c.moveTo(x - taille, y - taille);
+      c.lineTo(x + taille, y + taille);
+      c.moveTo(x + taille, y - taille);
+      c.lineTo(x - taille, y + taille);
+      c.stroke();
+    }
+  }
+  c.restore();
 }
 
 /** Multijoueur : un autre pêcheur sur une carte, un point à sa couleur (et son nom sur la grande carte). */
@@ -103,12 +276,18 @@ export function dessinerBateau(c: CanvasRenderingContext2D, x: number, y: number
 export class Carte {
   private ctx: CanvasRenderingContext2D;
   private temps = 0;
+  /** Le côté du radar en ce moment (il grandit avec la portée du sonar). */
+  private taille = TAILLE;
   private rayonVue = 100;
   /** Bancs repérés par la dernière onde, avec l'éclat qui leur reste (1 = vient d'être touché). */
   private echos = new Map<Banc, { eclat: number; poissons: Repere[] }>();
   private rayonPrecedent = 0;
   /** Appelé quand une onde vient de repérer au moins un banc (petit « bip »). */
   surEcho: () => void = () => {};
+  /** Appelé quand le sonar repère un poisson secret qu'il n'avait pas encore signalé. */
+  surSecret: (individu: Individu) => void = () => {};
+  /** Les poissons secrets déjà signalés (on ne prévient qu'une fois par poisson). */
+  private secretsSignales = new Set<number>();
 
   constructor(
     private toile: HTMLCanvasElement,
@@ -125,20 +304,38 @@ export class Carte {
     this.ctxVent = this.toileVent.getContext('2d')!;
     this.ctxVent.scale(densite, densite);
     toile.parentElement?.appendChild(this.toileVent);
+    // Et sa vitesse, en petit juste en dessous.
+    this.texteVent = document.createElement('div');
+    this.texteVent.id = 'carte-vent-vitesse';
+    toile.parentElement?.appendChild(this.texteVent);
   }
 
   private toileVent: HTMLCanvasElement;
   private ctxVent: CanvasRenderingContext2D;
+  private texteVent: HTMLDivElement;
+
+  /** Change le côté du radar (le dessin garde sa netteté). */
+  private redimensionner(taille: number): void {
+    this.taille = taille;
+    const densite = Math.min(2, window.devicePixelRatio || 1);
+    this.toile.width = this.toile.height = taille * densite;
+    this.ctx.setTransform(densite, 0, 0, densite, 0, 0);
+    this.toile.style.width = this.toile.style.height = `${taille}px`;
+    if (this.toile.parentElement) this.toile.parentElement.style.width = `${taille}px`;
+  }
 
   maj(dt: number, vue: VueCarte): void {
     const c = this.ctx;
     this.temps += dt;
+    const voulue = tailleRadar(vue.portee);
+    if (voulue !== this.taille) this.redimensionner(voulue);
+    const TAILLE = this.taille;
     const centre = TAILLE / 2;
     const rayonCarte = centre - 4;
 
     // La carte est centrée sur le joueur et se déplace avec lui. Elle est zoomée sur ses alentours :
     // on voit un peu plus loin que la portée de détection, pas davantage.
-    const voulu = Math.min(MONDE_MAX, Math.max(58, vue.portee * 1.18));
+    const voulu = Math.min(VUE_MAX, MONDE_MAX, Math.max(58, vue.portee * 1.18));
     this.rayonVue += (voulu - this.rayonVue) * Math.min(1, dt * 2);
     const echelle = rayonCarte / this.rayonVue;
     // Le haut de la carte est le large devant la plage de départ (comme on le voit en arrivant).
@@ -250,6 +447,9 @@ export class Carte {
     }
     for (const b of vue.bateaux) dessinerBateau(c, X(b.x), Y(b.z), 13);
     for (const a of vue.autres ?? []) dessinerPecheur(c, X(a.x), Y(a.z), 3.5, a.couleur);
+    // La chasse au trésor : la zone (ou la croix) de la carte, et la bouteille qui attend sur la plage.
+    if (vue.tresor) dessinerTresor(c, X(vue.tresor.x), Y(vue.tresor.z), vue.tresor.rayon * echelle, 4.5);
+    if (vue.bouteille) dessinerBouteille(c, X(vue.bouteille.x), Y(vue.bouteille.z), vue.bouteille.rayon * echelle, this.temps, 5);
 
     // --- Sonar ---
     const jx = X(vue.x);
@@ -286,6 +486,13 @@ export class Carte {
         if (poissons.length) {
           this.echos.set(b, { eclat: 1, poissons });
           nouveaux = true;
+          if (vue.secret) {
+            for (const p of poissons) {
+              if (p.individu.espece.rarete !== 'secret' || this.secretsSignales.has(p.individu.id)) continue;
+              this.secretsSignales.add(p.individu.id);
+              this.surSecret(p.individu);
+            }
+          }
         } else {
           this.echos.delete(b);
         }
@@ -308,30 +515,37 @@ export class Carte {
         this.echos.delete(b);
         continue;
       }
-      const teinte = b.zone === 'bord' ? '170,255,170' : b.zone === 'large' ? '255,232,100' : '255,165,95';
-      const zoom = 0.72 * Math.min(1.5, Math.max(0.8, echelle * 1.1));
+      const teinte = teinteZone(b.zone);
+      const zoom = 0.95 * Math.min(1.5, Math.max(0.8, echelle * 1.1));
       const opacite = Math.min(1, echo.eclat * 1.4);
       for (const p of echo.poissons) {
-        c.save();
-        c.translate(X(p.x), Y(p.z));
-        // Le poisson est dessiné la tête en haut, puis tourné dans le sens où il nage.
-        c.rotate(Math.atan2(-Math.sin(p.cap), Math.cos(p.cap)));
-        // La taille du dessin suit le poids estimé du poisson : un gobie est tout petit, un thon bien visible.
-        const taille = zoom * Math.min(1.5, Math.max(0.65, 0.86 + 0.16 * Math.log10(p.individu.poids)));
-        c.scale(taille, taille);
-        c.shadowColor = `rgba(${teinte},${opacite})`;
-        c.shadowBlur = 5;
-        c.fillStyle = `rgba(${teinte},${opacite})`;
-        c.beginPath();
-        c.ellipse(0, -1, 2.1, 4, 0, 0, Math.PI * 2);
-        c.fill();
-        c.beginPath();
-        c.moveTo(0, 2.2);
-        c.lineTo(2.6, 6);
-        c.lineTo(-2.6, 6);
-        c.closePath();
-        c.fill();
-        c.restore();
+        const px = X(p.x);
+        const py = Y(p.z);
+        const dx = px - centre;
+        const dy = py - centre;
+        const loin = Math.hypot(dx, dy);
+        if (loin < rayonCarte + 8) dessinerPoissonSonar(c, px, py, p, vue, opacite, zoom, teinte, this.temps);
+        // Un poisson secret au-delà du bord du radar : une flèche dorée sur le bord, qui montre où il est.
+        if (vue.secret && p.individu.espece.rarete === 'secret' && loin > rayonCarte - 8) {
+          const bat = 0.5 + 0.5 * Math.sin(this.temps * 5);
+          c.save();
+          c.translate(centre + (dx / loin) * (rayonCarte - 11), centre + (dy / loin) * (rayonCarte - 11));
+          c.rotate(Math.atan2(dy, dx) + Math.PI / 2);
+          c.globalAlpha = Math.max(0.35, opacite) * (0.7 + 0.3 * bat);
+          c.fillStyle = '#ffd60a';
+          c.strokeStyle = '#14213d';
+          c.lineWidth = 1.5;
+          c.shadowColor = 'rgba(255,214,10,0.9)';
+          c.shadowBlur = 8;
+          c.beginPath();
+          c.moveTo(0, -8);
+          c.lineTo(6, 5);
+          c.lineTo(-6, 5);
+          c.closePath();
+          c.fill();
+          c.stroke();
+          c.restore();
+        }
       }
     }
 
@@ -421,6 +635,16 @@ export class Carte {
       // (Au survol, le détail en toutes lettres.)
       const detail = force < 0.08 ? 'Vent : calme plat' : `Vent : ${nomVent(force).toLowerCase()}, ${vitesseVent(force)} km/h, vient ${origineVent()}`;
       if (this.toileVent.title !== detail) this.toileVent.title = detail;
+      const vitesse = `${vitesseVent(force)} km/h`;
+      if (this.texteVent.textContent !== vitesse) {
+        this.texteVent.textContent = vitesse;
+        this.texteVent.title = detail;
+      }
+      const couleur = force > 0.78 ? '#ff8a5c' : force > 0.5 ? '#ffd166' : '#bfe9ff';
+      if (this.texteVent.dataset.couleur !== couleur) {
+        this.texteVent.dataset.couleur = couleur;
+        this.texteVent.style.color = couleur;
+      }
     }
   }
 }

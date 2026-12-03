@@ -24,6 +24,8 @@ export interface Leurre {
   /** Leurre sans bouchon : il coule, et n'attire les poissons que s'il est ramené à la bonne vitesse. */
   sansBouchon?: boolean;
   ramener?: 'lent' | 'rapide';
+  /** Les poissons qui ne pèsent jamais plus que ce poids (en kg) sont trop petits pour avaler ce leurre. */
+  proieMin?: number;
 }
 
 /** Moulinets par seconde (ESPACE) qui donnent la bonne nage à un leurre sans bouchon. */
@@ -62,6 +64,12 @@ export function nombreDeLeurres(partie: Partie, leurre: Leurre): number {
 
 /** De combien ce leurre multiplie les chances de voir mordre ce poisson. */
 export function attirance(leurre: Leurre, espece: Espece): number {
+  // Un poisson trop petit pour ce leurre ne l'avale pas (une sardine n'attaque pas un calmar) ; un poisson juste
+  // assez gros s'y risque moins volontiers.
+  if (leurre.proieMin) {
+    if (espece.poidsMax <= leurre.proieMin) return 0;
+    if (espece.poidsMax < leurre.proieMin * 2) return 0.35 * (leurre.raretes[espece.rarete] ?? 1) * (leurre.poissons[espece.id] ?? 1);
+  }
   return (leurre.raretes[espece.rarete] ?? 1) * (leurre.poissons[espece.id] ?? 1);
 }
 
@@ -87,6 +95,11 @@ export function effetsDuLeurre(leurre: Leurre): { attire: string[]; repousse: st
     const nom = RARETES[rarete as Rarete]?.nom;
     if (!nom || k === undefined) continue;
     (k > 1 ? attire : repousse).push(`poissons ${nom.toLowerCase()}s ×${k.toLocaleString('fr-FR')}`);
+  }
+  // (Trop gros pour les petits poissons : on le dit, en grammes ou en kilos.)
+  if (leurre.proieMin) {
+    const poids = leurre.proieMin < 1 ? `${Math.round(leurre.proieMin * 1000)} g` : `${leurre.proieMin.toLocaleString('fr-FR')} kg`;
+    repousse.push(`trop gros pour les poissons de moins de ${poids}`);
   }
   return { attire, repousse };
 }

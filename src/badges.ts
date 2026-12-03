@@ -22,6 +22,9 @@ interface Bilan {
   maitrisees: number;
   /** Jours passés sur l'île. */
   jours: number;
+  /** Animaux différents dans l'album photo, et le total des étoiles de leurs photos. */
+  animaux: number;
+  etoilesPhotos: number;
 }
 
 function bilan(partie: Partie): Bilan {
@@ -55,6 +58,8 @@ function bilan(partie: Partie): Bilan {
     record: Math.max(0, ...Object.values(partie.collection).map((fiche) => fiche.record)),
     maitrisees: Object.values(partie.collection).filter((fiche) => fiche.n >= SEUILS_NIVEAU[NIVEAU_MAX - 1]).length,
     jours: partie.jour,
+    animaux: Object.keys(partie.photos).length,
+    etoilesPhotos: Object.values(partie.photos).reduce((somme, fiche) => somme + fiche.etoiles, 0),
   };
 }
 
@@ -137,7 +142,8 @@ export const BADGES: Badge[] = [
   { id: 'premier', nom: 'Première prise', icone: '🐟', description: 'Attraper ton premier poisson.', mesure: (b) => b.prises, objectif: 1, avantage: { touche: 0.02 } },
   { id: 'apprenti', nom: 'Apprenti pêcheur', icone: '🎣', description: 'Attraper 5 poissons.', mesure: (b) => b.prises, objectif: 5, ouvre: 'la boutique de pêche', avantage: { zone: 0.02 } },
   { id: 'dix-kilos', nom: 'Dix kilos', icone: '⚖️', description: 'Attraper 10 kg de poisson en tout.', mesure: (b) => b.kilos, objectif: 10, unite: 'kg', ouvre: 'le tailleur (sacs, chapeaux et lunettes)', avantage: { sac: 0.05 } },
-  { id: 'curieux', nom: 'Curieux', icone: '🔍', description: 'Attraper 3 espèces différentes.', mesure: (b) => b.especes, objectif: 3, avantage: { sonar: 0.05 } },
+  { id: 'curieux', nom: 'Curieux', icone: '🔍', description: 'Attraper 3 espèces différentes.', mesure: (b) => b.especes, objectif: 3, ouvre: 'l’étal d’exploration (appareils photo, pelle)', avantage: { sonar: 0.05 } },
+  { id: 'photographe', nom: 'Première photo', icone: '📷', description: 'Réussir la photo d’un animal de l’île.', mesure: (b) => b.animaux, objectif: 1, avantage: { sonar: 0.02 } },
   { id: 'beau-morceau', nom: 'Beau morceau', icone: '💪', description: 'Attraper un « Gros » poisson (ou un « Énorme »).', mesure: (b) => b.gros, objectif: 1, avantage: { force: 0.02 } },
   { id: 'rare', nom: 'Belle prise', icone: '💎', description: 'Attraper un poisson rare.', mesure: (b) => b.auMoins.rare, objectif: 1, avantage: { chance: 0.03 } },
   { id: 'pieces', nom: 'Premières pièces', icone: '🪙', description: 'Vendre pour 100 pièces de poisson au restaurant.', mesure: (b) => b.pieces, objectif: 100, unite: 'pieces', bonusVente: 0.02 },
@@ -146,6 +152,7 @@ export const BADGES: Badge[] = [
   { id: 'cinquante-kilos', nom: 'Cinquante kilos', icone: '🏋️', description: 'Attraper 50 kg de poisson en tout.', mesure: (b) => b.kilos, objectif: 50, unite: 'kg', avantage: { sac: 0.08 } },
   { id: 'naturaliste', nom: 'Naturaliste', icone: '📖', description: 'Attraper 10 espèces différentes.', mesure: (b) => b.especes, objectif: 10, avantage: { sonar: 0.08 } },
   { id: 'bonne-table', nom: 'Fournisseur du chef', icone: '🍽️', description: 'Vendre pour 1 000 pièces de poisson au restaurant.', mesure: (b) => b.pieces, objectif: 1000, unite: 'pieces', bonusVente: 0.05 },
+  { id: 'reporter', nom: 'Reporter animalier', icone: '📸', description: 'Avoir 7 animaux différents dans ton album photo.', mesure: (b) => b.animaux, objectif: 7, avantage: { chance: 0.03 } },
   { id: 'marin', nom: 'Marin', icone: '⛵', description: 'Acheter ton premier bateau.', mesure: (b) => b.bateaux, objectif: 1, avantage: { bateau: 0.05 } },
   { id: 'cent', nom: 'Vieux loup de mer', icone: '⚓', description: 'Attraper 100 poissons.', mesure: (b) => b.prises, objectif: 100, avantage: { zone: 0.04 } },
   { id: 'chasseur-de-rares', nom: 'Chasseur de raretés', icone: '💠', description: 'Attraper 5 espèces rares différentes.', mesure: (b) => b.auMoins.rare, objectif: 5, avantage: { chance: 0.05 } },
@@ -165,6 +172,7 @@ export const BADGES: Badge[] = [
   { id: 'tonne', nom: 'Une tonne !', icone: '🏗️', description: 'Attraper 1 000 kg de poisson en tout.', mesure: (b) => b.kilos, objectif: 1000, unite: 'kg', avantage: { sac: 0.15 } },
   { id: 'grand-maitre', nom: 'Grand maître', icone: '👑', description: `Connaître 5 espèces sur le bout des doigts (niveau ${NIVEAU_MAX}).`, mesure: (b) => b.maitrisees, objectif: 5, avantage: { zone: 0.05 } },
   { id: 'dents-de-la-mer', nom: 'Les dents de la mer', icone: '🦈', description: 'Attraper un poisson secret.', mesure: (b) => b.auMoins.secret, objectif: 1, avantage: { fatigue: 0.1 } },
+  { id: 'grand-reporter', nom: 'Grand reporter', icone: '🏞️', description: 'Réunir 30 étoiles dans ton album photo.', mesure: (b) => b.etoilesPhotos, objectif: 30, avantage: { chance: 0.05 } },
   { id: 'savant', nom: 'Savant des océans', icone: '🔬', description: 'Attraper 35 espèces différentes.', mesure: (b) => b.especes, objectif: 35, avantage: { lancer: 0.08 } },
   { id: 'millionnaire', nom: 'Roi de la criée', icone: '💎', description: 'Vendre pour 50 000 pièces de poisson au restaurant.', mesure: (b) => b.pieces, objectif: 50000, unite: 'pieces', bonusVente: 0.12 },
 ];
@@ -179,6 +187,7 @@ const ETOILE = '<path d="M0-16l4.7 9.6 10.5 1.5-7.6 7.4 1.8 10.5L0 8l-9.4 5 1.8-
 const VOILIER = '<path d="M-14 6h28l-5 8h-18z"/><path d="M-1-16V4h-11z"/><path d="M2-11V4h9z"/>';
 const LIVRE = '<path d="M0-9c-5-3-10-3-15-1v18c5-2 10-2 15 1 5-3 10-3 15-1V-10c-5-2-10-2-15 1z"/><path d="M0-9V9" stroke="#fff" stroke-width="1.5"/>';
 const COURONNE = '<path d="M-14 8l-2-18 8 8 8-13 8 13 8-8-2 18z"/><path d="M-14 11h28v3.5h-28z"/>';
+const APPAREIL = '<path d="M-15-7h7l3-5h10l3 5h7v19h-30z"/><circle cy="2" r="6.5" fill="#fff"/><circle cy="2" r="3.6"/>';
 const ecrit = (texte: string, y: number, taille: number) =>
   `<text y="${y}" font-size="${taille}" text-anchor="middle" stroke="none" font-weight="bold" font-family="Trebuchet MS, sans-serif">${texte}</text>`;
 const place = (dessin: string, x: number, y: number, taille: number) => `<g transform="translate(${x} ${y}) scale(${taille})">${dessin}</g>`;
@@ -189,6 +198,9 @@ const DESSINS: Record<string, string> = {
   apprenti:
     '<path d="M4-15V4a7.5 7.5 0 1 1-15 0" fill="none" stroke-width="3.4" stroke-linecap="round"/><path d="M-11 3l-4 6 7-1z"/><circle cx="4" cy="-15" r="2.8" fill="none" stroke-width="2.2"/>',
   'dix-kilos': poids('10'),
+  photographe: APPAREIL,
+  reporter: `${place(APPAREIL, 0, 5, 0.8)}${place(ETOILE, 0, -12, 0.3)}`,
+  'grand-reporter': `${place(APPAREIL, 0, 6, 0.75)}${place(ETOILE, -9, -11, 0.28)}${place(ETOILE, 0, -13, 0.28)}${place(ETOILE, 9, -11, 0.28)}`,
   curieux: `<circle cx="-3" cy="-3" r="10" fill="none" stroke-width="3.2"/><path d="M5 5l10 10" stroke-width="4.5" stroke-linecap="round"/>${place(POISSON, -3, -3, 0.42)}`,
   'beau-morceau': `${place(POISSON, 1, 5, 0.95)}<path d="M0-17l6 7h-12z"/>`,
   rare: DIAMANT,
@@ -255,6 +267,8 @@ export function medaille(badge: Badge): string {
 /** Le badge qui ouvre la boutique de pêche, celui qui ouvre le tailleur, et combien il en faut pour le ponton. */
 export const BADGE_BOUTIQUE = 'apprenti';
 export const BADGE_TAILLEUR = 'dix-kilos';
+/** Celui qui ouvre l'étal d'exploration. */
+export const BADGE_EXPLORATION = 'curieux';
 export const BADGES_POUR_LE_PONTON = 4;
 
 /**

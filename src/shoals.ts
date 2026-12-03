@@ -22,13 +22,22 @@ export interface Sonar {
   icone: string;
   /** Un vrai sonar fait « bip » quand il repère un banc (pas les lunettes). */
   bip?: boolean;
+  /** Il montre la taille de chaque poisson (petit, moyen, gros, énorme). */
+  taille?: boolean;
+  /** Il montre la rareté des poissons (un cercle de couleur autour des rares, légendaires et mythiques). */
+  rarete?: boolean;
+  /** Il signale les poissons secrets. */
+  secret?: boolean;
 }
 
 export const SONARS = donnees.sonars as Sonar[];
 
 /** La portée du sonar choisi, un peu augmentée par les badges. */
 export function porteeSonar(partie: Partie): number {
-  return Math.round(sonarDe(partie).portee * (1 + avantagesBadges(partie).sonar));
+  // (La nuit, le phare éclaire la mer : on repère les poissons 25 % plus loin.)
+  const nuit = partie.heure >= 20 || partie.heure < 6;
+  const phare = nuit && partie.amenagements?.includes('phare') ? 1.25 : 1;
+  return Math.round(sonarDe(partie).portee * (1 + avantagesBadges(partie).sonar) * phare);
 }
 
 export function sonarDe(partie: Partie): Sonar {

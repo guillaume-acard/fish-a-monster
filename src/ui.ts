@@ -19,6 +19,7 @@ import { ESPECES, ORDRE_RARETES, RARETES, especeParId, formaterArgent, formaterP
 type OngletInventaire = 'seau' | 'collection' | 'stats' | 'badges';
 import { rendreBadges } from './badges';
 import { formaterLongueur, longueurAffichee } from './fishmodel';
+import { ANIMAUX } from './photo';
 import type { Partie } from './save';
 import { illustrationPoisson } from './textures';
 import { vignetteCanne, vignetteLeurre, vignettePoisson } from './vignettes';
@@ -53,6 +54,11 @@ function pictogramme(texte: string, type: string): string {
     [/trop loin|rapproche|approche/i, '📏'],
     [/sauvegard/i, '💾'],
     [/bienvenue/i, '👋'],
+    [/bouteille/i, '🍾'],
+    [/trésor|carte au trésor/i, '🗺️'],
+    [/pelle|creus/i, '⛏️'],
+    [/tempête|orage/i, '⛈️'],
+    [/le chef|commande/i, '👨‍🍳'],
     [/bateau|naviguer/i, '⛵'],
   ];
   for (const [motif, image] of regles) if (motif.test(texte)) return image;
@@ -129,6 +135,128 @@ function rendreCollection(partie: Partie): string {
   return `${entete}<div class="co-fiches">${fiches}</div>`;
 }
 
+/**
+ * Couleurs des graphiques du carnet. Les raretés forment une échelle (de commun à secret) : une seule teinte dorée,
+ * de plus en plus claire avec la rareté (palette vérifiée : pas monotone, écarts visibles, contraste sur le fond
+ * des panneaux). À pied / en bateau : deux teintes bien distinctes, y compris pour un daltonien. Les gains : une
+ * seule série.
+ */
+const COULEURS_RARETES: Record<string, string> = { commun: '#7f5c1d', rare: '#ad7c1d', legendaire: '#db9e2e', mythique: '#ffc258', secret: '#ffe9b2' };
+const COULEUR_PIED = '#d37812';
+const COULEUR_BATEAU = '#00a5bb';
+const COULEUR_GAINS = '#57cc99';
+
+/** Une série d'un histogramme empilé : son nom, sa couleur, et sa valeur pour chaque jour. */
+interface SerieEmpilee {
+  nom: string;
+  couleur: string;
+  valeurs: number[];
+}
+
+/** Une graduation lisible pour un axe qui va jusqu'à `max` (1, 2, 5, 10, 20, 50…). */
+function pasDeGraduation(max: number): number {
+  const brut = max / 3;
+  const puissance = Math.pow(10, Math.floor(Math.log10(Math.max(brut, 1e-9))));
+  for (const k of [1, 2, 5, 10]) if (k * puissance >= brut) return k * puissance;
+  return 10 * puissance;
+}
+
+/**
+ * Un histogramme empilé, une colonne par jour : chaque série est un segment, séparés par un fin liseré de la
+ * couleur du fond ; le haut de la colonne est arrondi. Une seule échelle (à gauche), une grille discrète, le
+ * numéro des jours en dessous. Chaque colonne porte, dans `data-info`, le détail montré au survol.
+ */
+function histogrammeEmpile(jours: number[], series: SerieEmpilee[], unite: (v: number) => string, titre: string): string {
+  // (Dessiné à peu près à la taille où il s'affiche : le texte garde sa taille, les barres restent fines.)
+  const L = 1000;
+  const H = 190;
+  const gauche = 52;
+  const bas = 22;
+  const haut = 10;
+  const totaux = jours.map((_, i) => series.reduce((s, serie) => s + serie.valeurs[i], 0));
+  const maxTotal = Math.max(...totaux, 0);
+  const pas = pasDeGraduation(maxTotal || 1);
+  const echelleMax = Math.max(pas, Math.ceil((maxTotal || 1) / pas) * pas);
+  const y = (v: number) => H - bas - (v / echelleMax) * (H - bas - haut);
+  const largeurColonne = (L - gauche - 6) / jours.length;
+  const barre = Math.min(34, Math.max(4, largeurColonne * 0.6));
+  let grille = '';
+  for (let v = 0; v <= echelleMax + 1e-9; v += pas) {
+    grille += `<line x1="${gauche}" x2="${L - 4}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" class="${v === 0 ? 'base' : ''}"/><text x="${gauche - 6}" y="${(y(v) + 4).toFixed(1)}" class="axe">${unite(v)}</text>`;
+  }
+  // (On n'écrit qu'un numéro de jour sur deux, ou moins, quand il y a beaucoup de jours.)
+  const tousLes = Math.ceil(jours.length / 14);
+  let colonnes = '';
+  jours.forEach((jour, i) => {
+    const cx = gauche + largeurColonne * (i + 0.5);
+    const x = cx - barre / 2;
+    let cumul = 0;
+    let segments = '';
+    // Le dernier segment non vide est celui du haut : c'est lui qui porte l'arrondi.
+    const dernier = series.reduce((d, serie, k) => (serie.valeurs[i] > 0 ? k : d), -1);
+    series.forEach((serie, k) => {
+      const v = serie.valeurs[i];
+      if (v <= 0) return;
+      const y1 = y(cumul);
+      const y2 = y(cumul + v);
+      cumul += v;
+      // (Un liseré de 2 px du fond entre deux segments ; jamais plus fin qu'un pixel visible.)
+      const hauteur = Math.max(1, y1 - y2 - (k === dernier ? 0 : 2));
+      if (k === dernier) {
+        const r = Math.min(4, hauteur, barre / 2);
+        segments += `<path d="M${x.toFixed(1)} ${(y2 + hauteur).toFixed(1)} V${(y2 + r).toFixed(1)} Q${x.toFixed(1)} ${y2.toFixed(1)} ${(x + r).toFixed(1)} ${y2.toFixed(1)} H${(x + barre - r).toFixed(1)} Q${(x + barre).toFixed(1)} ${y2.toFixed(1)} ${(x + barre).toFixed(1)} ${(y2 + r).toFixed(1)} V${(y2 + hauteur).toFixed(1)} Z" fill="${serie.couleur}"/>`;
+      } else {
+        segments += `<rect x="${x.toFixed(1)}" y="${y2.toFixed(1)}" width="${barre.toFixed(1)}" height="${hauteur.toFixed(1)}" fill="${serie.couleur}"/>`;
+      }
+    });
+    const detail = series
+      .filter((serie) => serie.valeurs[i] > 0)
+      .map((serie) => `<span><i style="background:${serie.couleur}"></i>${serie.nom} <b>${unite(serie.valeurs[i])}</b></span>`)
+      .join('');
+    const info = `<b>Jour ${jour}</b>${series.length > 1 ? ` · ${unite(totaux[i])}` : ''}${detail ? `<div>${detail}</div>` : '<div>rien</div>'}`;
+    // (La zone de survol couvre toute la hauteur de la colonne, bien plus large que la barre.)
+    colonnes += `<g class="colonne" data-info="${echapper(info)}"><rect class="survol" x="${(gauche + largeurColonne * i).toFixed(1)}" y="0" width="${largeurColonne.toFixed(1)}" height="${H - bas}"/>${segments}${
+      i % tousLes === 0 || i === jours.length - 1 ? `<text x="${cx.toFixed(1)}" y="${H - 6}" class="jour">${jour}</text>` : ''
+    }</g>`;
+  });
+  const legende =
+    series.length > 1
+      ? `<div class="st-legende">${series.map((serie) => `<span><i style="background:${serie.couleur}"></i>${serie.nom}</span>`).join('')}</div>`
+      : '';
+  return `<div class="st-graphique"><svg viewBox="0 0 ${L} ${H}" role="img" aria-label="${echapper(titre)}"><g class="grille">${grille}</g>${colonnes}</svg>${legende}</div>`;
+}
+
+/** Les trois graphiques du carnet, jour par jour : prises par rareté, chemin parcouru, argent gagné. */
+function rendreCarnet(partie: Partie): string {
+  const journal = partie.journal ?? {};
+  const premier = Math.min(partie.jour, ...Object.keys(journal).map(Number).filter((n) => n > 0));
+  // Les 30 derniers jours au plus (les plus anciens restent dans la sauvegarde).
+  const debut = Math.max(premier, partie.jour - 29);
+  const jours: number[] = [];
+  for (let j = debut; j <= partie.jour; j++) jours.push(j);
+  const page = (j: number) => journal[j] ?? { prises: {}, pied: 0, bateau: 0, gains: 0 };
+  const prises = histogrammeEmpile(
+    jours,
+    ORDRE_RARETES.map((r) => ({ nom: RARETES[r].nom, couleur: COULEURS_RARETES[r], valeurs: jours.map((j) => page(j).prises[r] ?? 0) })),
+    (v) => String(Math.round(v)),
+    'Poissons attrapés par jour, par rareté',
+  );
+  const distance = (m: number) => (m >= 1000 ? `${(m / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} km` : `${Math.round(m)} m`);
+  const chemin = histogrammeEmpile(
+    jours,
+    [
+      { nom: 'À pied', couleur: COULEUR_PIED, valeurs: jours.map((j) => page(j).pied) },
+      { nom: 'En bateau', couleur: COULEUR_BATEAU, valeurs: jours.map((j) => page(j).bateau) },
+    ],
+    distance,
+    'Chemin parcouru par jour, à pied et en bateau',
+  );
+  const gains = histogrammeEmpile(jours, [{ nom: 'Gains', couleur: COULEUR_GAINS, valeurs: jours.map((j) => page(j).gains) }], (v) => formaterArgent(v), 'Pièces gagnées par jour');
+  return `<h3>Poissons attrapés par jour <small class="st-aide">par rareté · survole une colonne pour le détail</small></h3>${prises}
+    <h3>Chemin parcouru par jour</h3>${chemin}
+    <h3>Pièces gagnées par jour</h3>${gains}`;
+}
+
 /** Les limites des tailles (Petit, Moyen, Gros, Énorme) dans la fourchette de poids d'une espèce. */
 const SEUILS_TAILLES = [0, 0.25, 0.55, 0.85, 1];
 const NOMS_TAILLES = ['Petit', 'Moyen', 'Gros', 'Énorme'] as const;
@@ -161,7 +289,10 @@ function rendreStatistiques(partie: Partie): string {
       ${tuile('🎣', String(st.prises), 'poissons attrapés')}
       ${tuile(anneauEspeces, `${nbEspeces} / ${ESPECES.length}`, 'espèces découvertes')}
       ${tuile('⚖️', formaterPoids(poidsTotal), 'pêchés en tout')}
-      ${tuile('🪙', formaterArgent(st.pieces), 'gagnées en vendant')}
+      ${tuile('🪙', formaterArgent(st.pieces), 'pièces gagnées')}
+      ${tuile('👨‍🍳', String(st.commandes), st.commandes > 1 ? 'commandes livrées au chef' : 'commande livrée au chef')}
+      ${tuile('💰', String(st.tresors), st.tresors > 1 ? 'trésors déterrés' : 'trésor déterré')}
+      ${tuile('📷', `${Object.keys(partie.photos).length} / ${ANIMAUX.length}`, 'animaux dans l’album photo')}
     </div>`;
 
   // --- Bilan des touches : une seule barre partagée entre les issues ---
@@ -247,6 +378,7 @@ function rendreStatistiques(partie: Partie): string {
     .join('');
 
   return `${tuiles}
+    ${rendreCarnet(partie)}
     <h3>Bilan des touches</h3>${bilan}
     <div class="colonnes stat-colonnes">
       <div><h3>Par rareté</h3>${anneau}</div>
@@ -383,11 +515,14 @@ export class Interface {
       .join('');
     const reste = prises.length > MAXI ? `<span class="plus">+${prises.length - MAXI}</span>` : '';
     const valeur = prises.reduce((s, p) => s + p.prix, 0);
+    // Le poids porté, sur une seule ligne : au-delà de 100 kg, les décimales n'apprennent plus rien.
+    const court = (kg: number) => (kg >= 100 && kg < 1000 ? `${Math.round(kg).toLocaleString('fr-FR')} kg` : formaterPoids(kg));
+    const jauge = `${court(porte)} / ${court(capacite)}`;
     this.elSeau.innerHTML = `
       <div class="seau-poissons">${reste}${poissons || '<span class="vide">Seau vide</span>'}</div>
       <div class="seau-bas">
         <span class="seau-icone">${icone}</span>
-        <div class="seau-jauge"><div style="width:${(part * 100).toFixed(0)}%"></div><b>${formaterPoids(porte)} / ${formaterPoids(capacite)}</b></div>
+        <div class="seau-jauge"><div style="width:${(part * 100).toFixed(0)}%"></div><b${jauge.length > 15 ? ' class="long"' : ''}>${jauge}</b></div>
         ${prises.length ? `<span class="seau-valeur">🪙 ${formaterArgent(valeur)}</span>` : ''}
       </div>`;
     this.elSeau.classList.toggle('plein', porte >= capacite * 0.9);
@@ -401,6 +536,29 @@ export class Interface {
   zone(texte: string): void {
     const complet = `🌊 ${texte}`;
     if (this.infoZone.textContent !== complet) this.infoZone.textContent = complet;
+  }
+
+  private elEvenements = el('evenements');
+  private derniersEvenements = '';
+
+  /** Ce qui se passe en ce moment (tempête, commande du chef, chasse au trésor) : une ligne chacun, sous les raccourcis. */
+  evenements(lignes: { icone: string; texte: string; ton?: 'alerte' | 'bon' }[]): void {
+    const cle = JSON.stringify(lignes);
+    if (cle === this.derniersEvenements) return;
+    this.derniersEvenements = cle;
+    this.elEvenements.replaceChildren(
+      ...lignes.map((l) => {
+        const ligne = document.createElement('div');
+        ligne.className = `evenement ${l.ton ?? ''}`;
+        const icone = document.createElement('span');
+        icone.className = 'icone';
+        icone.textContent = l.icone;
+        const texte = document.createElement('span');
+        texte.textContent = l.texte;
+        ligne.append(icone, texte);
+        return ligne;
+      }),
+    );
   }
 
   indice(texte: string | null): void {
@@ -445,7 +603,7 @@ export class Interface {
     setTimeout(() => t.remove(), 3500);
   }
 
-  private fileBadges: { icone: string; nom: string; detail: string }[] = [];
+  private fileBadges: { icone: string; nom: string; detail: string; titre: string; aide: string }[] = [];
   private badgeAffiche = false;
 
   /**
@@ -453,7 +611,12 @@ export class Interface {
    * S'il y en a plusieurs d'un coup, elles passent l'une après l'autre.
    */
   badge(icone: string, nom: string, detail: string): void {
-    this.fileBadges.push({ icone, nom, detail });
+    this.annonce(icone, 'Nouveau badge !', nom, detail, 'Touche I, onglet Badges');
+  }
+
+  /** La même grande carte dorée, pour une autre bonne nouvelle (un trésor déterré, par exemple). */
+  annonce(icone: string, titre: string, nom: string, detail: string, aide = ''): void {
+    this.fileBadges.push({ icone, nom, detail, titre, aide });
     if (!this.badgeAffiche) this.badgeSuivant();
   }
 
@@ -470,9 +633,9 @@ export class Interface {
       return e;
     };
     const textes = document.createElement('div');
-    textes.append(ligne('titre', 'Nouveau badge !'), ligne('nom', b.nom));
+    textes.append(ligne('titre', b.titre), ligne('nom', b.nom));
     if (b.detail) textes.append(ligne('detail', b.detail));
-    textes.append(ligne('aide', 'Touche I, onglet Badges'));
+    if (b.aide) textes.append(ligne('aide', b.aide));
     carte.append(ligne('medaille', b.icone), textes);
     (this.toasts.parentElement ?? document.body).append(carte);
     setTimeout(() => carte.classList.add('part'), 4600);
@@ -520,6 +683,8 @@ export class Interface {
     this.energieValeur.style.height = `${energie * 100}%`;
     this.energieValeur.style.background = energie > 0.5 ? '#4ade80' : energie > 0.2 ? '#facc15' : '#ef4444';
     this.energieTitre.textContent = etat.oiseau ? 'Énergie de la mouette' : 'Énergie du poisson';
+    // Sur la jauge de distance, le petit poisson devient une mouette quand c'est elle qu'on ramène.
+    this.elCombat.classList.toggle('oiseau', etat.oiseau);
     this.elEnergie.classList.toggle('alerte', etat.fuite);
     this.zoneVerte.style.left = `${etat.bas * 100}%`;
     this.zoneVerte.style.width = `${(etat.haut - etat.bas) * 100}%`;
@@ -566,6 +731,34 @@ export class Interface {
     this.jaugeCanne.classList.toggle('levee', etat.levee > 0.05 && !force);
     this.conseil.textContent = texte;
     this.conseil.style.color = couleur;
+  }
+
+  /** Le détail d'une colonne des graphiques du carnet, dans une bulle qui suit la souris. */
+  private brancherBulles(): void {
+    const bulle = this.elInventaire.querySelector<HTMLElement>('.st-bulle');
+    if (!bulle) return;
+    const cadre = this.elInventaire;
+    cadre.addEventListener('mousemove', (e) => {
+      const colonne = (e.target as Element).closest?.('.colonne[data-info]') as HTMLElement | null;
+      for (const c of cadre.querySelectorAll('.colonne.pointee')) if (c !== colonne) c.classList.remove('pointee');
+      if (!colonne) {
+        bulle.classList.add('cache');
+        return;
+      }
+      colonne.classList.add('pointee');
+      if (bulle.dataset.pour !== colonne.dataset.info) {
+        bulle.innerHTML = colonne.dataset.info!;
+        bulle.dataset.pour = colonne.dataset.info!;
+      }
+      bulle.classList.remove('cache');
+      const r = cadre.getBoundingClientRect();
+      const x = Math.min(r.width - bulle.offsetWidth - 8, e.clientX - r.left + 14);
+      bulle.style.left = `${Math.max(8, x)}px`;
+      bulle.style.top = `${e.clientY - r.top - bulle.offsetHeight - 10}px`;
+    });
+    cadre.addEventListener('mouseleave', () => bulle.classList.add('cache'));
+    // (On fait défiler : la colonne n'est plus sous la souris.)
+    cadre.querySelector('.defilant')?.addEventListener('scroll', () => bulle.classList.add('cache'));
   }
 
   montrerPrise(espece: Espece, poids: number, prix: number, nouveau: boolean, record: boolean, note = ''): void {
@@ -641,6 +834,16 @@ export class Interface {
     const q = <T extends Element>(selecteur: string) => this.elPrise.querySelector<T>(selecteur);
     const chiffrePoids = q<HTMLElement>('[data-mesure="poids"] b');
     const chiffreLongueur = q<HTMLElement>('[data-mesure="longueur"] b');
+    // Les grands nombres (« 1 234,56 kg ») ne passent pas à la ligne : le chiffre reste sur une seule ligne, et
+    // il est un peu plus petit quand sa valeur finale est longue (fixé d'avance, pour ne pas changer pendant
+    // que le compteur défile).
+    const ajuster = (el: HTMLElement | null, final: string) => {
+      if (!el) return;
+      const n = final.length;
+      el.style.fontSize = n > 9 ? '14px' : n > 7 ? '16px' : '';
+    };
+    ajuster(chiffrePoids, formaterPoids(poids));
+    ajuster(chiffreLongueur, formaterLongueur(longueur));
     const jauge = q<SVGPathElement>('[data-mesure="poids"] .jauge');
     const aiguille = q<SVGGElement>('[data-mesure="poids"] .aiguille');
     const barre = q<SVGRectElement>('[data-mesure="longueur"] .barre');
@@ -705,8 +908,9 @@ export class Interface {
       const contenu = this.ongletInventaire === 'stats' ? rendreStatistiques(partie) : this.ongletInventaire === 'badges' ? rendreBadges(partie) : rendreCollection(partie);
       this.elInventaire.innerHTML = `
         <div class="entete"><h2>🎒 Inventaire de ${echapper(partie.nom)}</h2><span>I ou Échap pour fermer</span></div>
-        ${onglets}<div class="defilant">${contenu}</div>`;
+        ${onglets}<div class="defilant">${contenu}</div><div class="st-bulle cache"></div>`;
       this.elInventaire.classList.remove('cache');
+      this.brancherBulles();
       return;
     }
     const total = partie.inventaire.reduce((somme, p) => somme + p.prix, 0);

@@ -138,12 +138,22 @@ export function tailleDe(espece: Espece, poids: number): Taille {
  * Prix de vente : prix au kilo × poids, donc un poisson deux fois plus lourd vaut deux fois plus.
  * En plus, les plus beaux spécimens d'une espèce se vendent jusqu'à 60 % plus cher au kilo.
  */
+/**
+ * Au-delà de cette valeur (en pièces), un poisson rapporte de moins en moins : le marché ne suit pas les monstres.
+ * Passé le seuil, la valeur ne croît plus qu'en racine carrée (4 fois plus lourd ne vaut que 2 fois plus).
+ * Un thon rouge n'est presque pas touché ; un grand requin blanc vaut ~100 000 au lieu de ~540 000, et le
+ * mégalodon ~1 million au lieu de ~45 millions.
+ */
+export const SEUIL_VALEUR = 20000;
+
 export function prixDe(espece: Espece, poids: number): number {
   const taille = tailleDe(espece, poids);
   // Pour les tout petits poissons, le calcul arrondi donnait 1 pièce quelle que soit la taille : un plus beau
   // spécimen vaut toujours au moins une pièce de plus que la taille en dessous (1, 2, 3 ou 4 pièces au minimum).
   const plancher = 1 + ['Petit', 'Moyen', 'Gros', 'Énorme'].indexOf(taille.nom);
-  return Math.max(plancher, Math.round(espece.prixKg * poids * (1 + taille.bonus)));
+  const brut = espece.prixKg * poids * (1 + taille.bonus);
+  const valeur = brut <= SEUIL_VALEUR ? brut : SEUIL_VALEUR * Math.sqrt(brut / SEUIL_VALEUR);
+  return Math.max(plancher, Math.round(valeur));
 }
 
 export function formaterPoids(kg: number): string {

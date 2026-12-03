@@ -2,6 +2,7 @@
 // Les lunettes polarisées, elles, se vendent chez le tailleur (voir clothes.ts).
 // Les bateaux se vendent chez le vendeur de bateaux, devant le ponton (voir boatshop.ts).
 // Les poissons, eux, se vendent au restaurant (voir restaurant.ts).
+// La pelle et les appareils photo se vendent à l'étal d'exploration (voir exploration.ts).
 import type { Sons } from './audio';
 import { descriptionEffets, descriptionMoulinet } from './equipment';
 import { formaterArgent } from './fish';
@@ -249,7 +250,7 @@ export class Boutique {
 
   private rendreSonars(partie: Partie): string {
     const actuel = sonarDe(partie);
-    const intro = `<div class="detail" style="margin-bottom:10px">Sur la mini-carte, une onde part de toi et les bancs de poissons à portée s'allument (plus le point est gros et jaune, plus il y a de poissons). Un sonar envoie une onde et repère les bancs bien plus loin que l'œil. (Les lunettes polarisées, moins chères, se trouvent chez le tailleur.) En ce moment : <b>${echapper(actuel.nom)}</b>. Pêcher fait fuir les poissons du coin : la carte te montre où aller ensuite.</div>`;
+    const intro = `<div class="detail" style="margin-bottom:10px">Sur la mini-carte, une onde part de toi et les bancs de poissons à portée s'allument (plus le point est gros et jaune, plus il y a de poissons). Un sonar envoie une onde et repère les bancs bien plus loin que l'œil ; il montre aussi la taille de chaque poisson (plus le dessin est gros, plus le poisson est lourd). Les meilleurs disent même leur rareté. (Les lunettes polarisées, moins chères, se trouvent chez le tailleur.) En ce moment : <b>${echapper(actuel.nom)}</b>. Pêcher fait fuir les poissons du coin : la carte te montre où aller ensuite.</div>`;
     return (
       intro +
       SONARS.filter((x) => x.bip).map((x) => {

@@ -19,6 +19,8 @@ export interface Personnage {
   dos: THREE.Group;
   /** La tête (on y pose les chapeaux). */
   tete: THREE.Group;
+  /** L'articulation du cou : c'est elle qu'on tourne pour pencher ou tourner la tête (elle pivote à la base du cou). */
+  cou: THREE.Group;
   jambeG: THREE.Group;
   jambeD: THREE.Group;
   brasG: THREE.Group;
@@ -400,6 +402,39 @@ function assemblerPerso(pieces: THREE.BufferGeometry[]): THREE.Mesh {
   return m;
 }
 
+/** La pelle du chercheur de trésor : un manche de bois, une poignée en T et un fer bombé. (L'origine est là où la main la tient.) */
+export function creerPelle(): THREE.Mesh {
+  const bois = 0x9a6b3a;
+  const pelle = assembler([cylindre(bois, 0.02, 1.0, 0, 0.3, 0), cylindre(bois, 0.022, 0.16, 0, -0.2, 0, 0, 0, Math.PI / 2)]);
+  // Le fer : une douille qui emmanche le bois, puis une lame à épaules carrées qui finit en pointe arrondie,
+  // creusée comme une cuillère (c'est ce creux qui porte le sable).
+  const profil = new THREE.Shape();
+  profil.moveTo(-0.03, 0);
+  profil.lineTo(-0.105, 0.03);
+  profil.lineTo(-0.11, 0.16);
+  profil.quadraticCurveTo(-0.1, 0.27, 0, 0.31);
+  profil.quadraticCurveTo(0.1, 0.27, 0.11, 0.16);
+  profil.lineTo(0.105, 0.03);
+  profil.lineTo(0.03, 0);
+  profil.closePath();
+  const lame = new THREE.ExtrudeGeometry(profil, { depth: 0.006, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.003, bevelSegments: 1, curveSegments: 10, steps: 1 });
+  const pos = lame.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    pos.setZ(i, pos.getZ(i) + 1.6 * x * x + 0.25 * (y - 0.15) * (y - 0.15));
+  }
+  lame.translate(0, 0.84, 0.004);
+  lame.computeVertexNormals();
+  const acier = new THREE.MeshStandardMaterial({ color: 0xb4bcc4, metalness: 0.75, roughness: 0.38 });
+  const fer = new THREE.Mesh(lame, acier);
+  fer.castShadow = true;
+  const douille = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.03, 0.12, 10), acier);
+  douille.position.y = 0.8;
+  pelle.add(fer, douille);
+  return pelle;
+}
+
 export type StyleChapeau = 'paille' | 'casquette' | 'bob' | 'beret' | 'pirate' | 'capitaine' | 'couronne';
 
 /**
@@ -602,10 +637,14 @@ export function creerPersonnage(tenue: Tenue): Personnage {
   // Tête : un visage modelé (front, arcades, orbites, pommettes, mâchoire, menton) plutôt qu'une boule,
   // puis les oreilles, le nez, et le visage peint (ou, à défaut, modelé avec de petites formes).
   // Elle est construite en grand puis réduite autour du cou : le personnage a des proportions plus naturelles.
+  // (La tête tourne autour de la base du cou, et non du bas du dos : penchée, elle reste posée sur le cou.)
+  const cou = new THREE.Group();
+  cou.position.y = COU;
+  dos.add(cou);
   const tete = new THREE.Group();
   tete.scale.setScalar(ECHELLE_TETE);
-  tete.position.y = COU * (1 - ECHELLE_TETE);
-  dos.add(tete);
+  tete.position.y = -COU * ECHELLE_TETE;
+  cou.add(tete);
   const cheveuxTeinte = tenue.cheveux ?? 0x4a3424;
   const peauSombre = new THREE.Color(peau).multiplyScalar(0.8).getHex();
   en(MATIERE.peau, piece(GEO_TETE, peau, 0, 1.8, 0, 0, 0, 0, ...TAILLE_TETE));
@@ -784,6 +823,7 @@ export function creerPersonnage(tenue: Tenue): Personnage {
     buste,
     dos,
     tete,
+    cou,
     jambeG: jambeG.pivot,
     jambeD: jambeD.pivot,
     brasG: brasG.pivot,
@@ -833,7 +873,7 @@ export function animerMarche(p: Personnage, phase: number, intensite: number, co
     -0.03 * cosinus * intensite * (1 - 0.5 * course) + 0.012 * Math.sin(temps * 0.55) * (1 - intensite),
   );
   p.hanches.rotation.y = -0.1 * torsion;
-  p.tete.rotation.y = -0.12 * torsion;
+  p.cou.rotation.y = -0.12 * torsion;
   // Le corps descend quand les jambes sont écartées et remonte quand elles se croisent : les pieds restent au sol.
   // (En courant le pas est rapide : le corps reste presque à la même hauteur, sinon il sautille.)
   p.corps.position.set(0.016 * cosinus * intensite * (1 - 0.6 * course), -sinus * sinus * intensite * (0.06 - 0.045 * course), 0);
@@ -881,6 +921,32 @@ export function garnirCanne(groupe: THREE.Group, numero: number, tailleMoulinet:
 }
 
 const _cible = new THREE.Vector3();
+const _poignee = new THREE.Vector3();
+const _fer = new THREE.Vector3();
+const _manche = new THREE.Vector3();
+const _travers = new THREE.Vector3();
+const _cote = new THREE.Vector3();
+const _tmp = new THREE.Vector3();
+const _base = new THREE.Matrix4();
+/** Longueur de la pelle, du bout de la poignée au bout du fer. */
+const LONGUEUR_PELLE = 1.34;
+/** Où la main gauche tient le manche : à cette distance de la poignée, en descendant vers le fer. */
+const MAIN_GAUCHE_PELLE = 0.36;
+/**
+ * Un coup de pelle, image par image : où est la poignée (la main droite) et vers où pointe le fer. Repère du
+ * personnage : x vers sa main droite, y vers le haut, z devant lui. La poignée reste toujours devant lui, entre
+ * la hanche et la poitrine : les deux mains tiennent le manche sans jamais passer derrière le corps. Il lève la
+ * pelle, la plante, fait levier, la soulève chargée et jette le sable à sa gauche.
+ */
+const CLES_PELLE: { u: number; poignee: [number, number, number]; fer: [number, number, number] }[] = [
+  { u: 0, poignee: [0.2, 1.08, 0.24], fer: [0.02, 0.2, 0.95] },
+  { u: 0.2, poignee: [0.2, 1.22, 0.26], fer: [0.02, 0.38, 0.98] },
+  { u: 0.36, poignee: [0.17, 1.12, 0.36], fer: [0.02, -0.2, 0.8] },
+  { u: 0.5, poignee: [0.2, 0.86, 0.22], fer: [0.02, -0.1, 0.95] },
+  { u: 0.68, poignee: [0.12, 1.0, 0.3], fer: [-0.2, 0.45, 1.15] },
+  { u: 0.84, poignee: [0.06, 1.1, 0.36], fer: [-0.85, 0.8, 0.9] },
+  { u: 1, poignee: [0.2, 1.08, 0.24], fer: [0.02, 0.2, 0.95] },
+];
 const _versCible = new THREE.Vector3();
 const _brasPlie = new THREE.Vector3();
 
@@ -1021,6 +1087,205 @@ export class Joueur {
     this.canneMain.rotation.x = 2.3;
     this.canneMain.visible = false;
     this.perso.coudeD.add(this.canneMain);
+  }
+
+  /** La pelle : on ne la voit que le temps de creuser. */
+  private pelle: THREE.Mesh | null = null;
+
+  /** Le sable que porte la pelle entre le moment où elle sort du trou et celui où elle le jette. */
+  private pelletee: THREE.Mesh | null = null;
+  /** Le bout du fer de la pelle, dans le monde (c'est de là que part le sable jeté). */
+  readonly pointePelle = new THREE.Vector3();
+
+  /**
+   * Il creuse, deux fois de suite : il lève la pelle, la plante devant lui, fait levier, la soulève chargée de
+   * sable et jette le sable sur le côté. C'est la pelle qui suit sa trajectoire ; les deux mains viennent la
+   * tenir à chaque instant (la main droite sur la poignée, la gauche plus bas sur le manche), et le corps
+   * accompagne : il se penche pour planter, se redresse et pivote pour jeter.
+   * `k` va de 0 à 1 sur toute la durée du geste. Renvoie de combien la pelle est enfoncée (0 à 1).
+   */
+  creuser(k: number): number {
+    const p = this.perso;
+    if (!this.pelle) {
+      this.pelle = creerPelle();
+      // Une pelletée de sable : un petit tas bosselé posé sur le fer.
+      const sable = new THREE.MeshStandardMaterial({ color: 0xd9c189, roughness: 1 });
+      const tas = new THREE.IcosahedronGeometry(1, 2);
+      const pos = tas.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const bosse = 1 + 0.18 * Math.sin(x * 5 + y * 3) * Math.cos(z * 4 + x * 2);
+        pos.setXYZ(i, x * bosse, y * bosse, Math.max(-0.15, z * bosse));
+      }
+      tas.computeVertexNormals();
+      this.pelletee = new THREE.Mesh(tas, sable);
+      this.pelletee.position.set(0, 1.0, 0.05);
+      this.pelle.add(this.pelletee);
+      p.groupe.add(this.pelle);
+    }
+    this.pelle.visible = true;
+    this.canneMain.visible = false;
+    this.poser(this.x, this.y, this.z, this.angle);
+
+    // Où sont la poignée et le fer à cet instant du coup de pelle (`u` va de 0 à 1 sur un coup), dans le repère
+    // du personnage : x vers sa main droite, y vers le haut, z devant lui.
+    const u = k >= 1 ? 0 : (k * 2) % 1;
+    let i = 0;
+    while (i < CLES_PELLE.length - 2 && u >= CLES_PELLE[i + 1].u) i++;
+    const de = CLES_PELLE[i];
+    const vers = CLES_PELLE[i + 1];
+    const f = Math.min(1, Math.max(0, (u - de.u) / (vers.u - de.u)));
+    const doux = f * f * (3 - 2 * f);
+    const poignee = _poignee.set(...de.poignee).lerp(_tmp.set(...vers.poignee), doux);
+    const vise = _fer.set(...de.fer).lerp(_tmp.set(...vers.fer), doux);
+    const manche = _manche.subVectors(vise, poignee).normalize();
+    // (La pelle a toujours la même longueur : le fer est au bout du manche, dans la direction visée.)
+    const fer = _fer.copy(poignee).addScaledVector(manche, LONGUEUR_PELLE);
+    // La pelle : son axe suit le manche, et le creux du fer regarde vers le haut (pour porter le sable).
+    _travers.set(0, 1, 0).addScaledVector(manche, -manche.y);
+    if (_travers.lengthSq() < 1e-4) _travers.set(0, 0, -1);
+    _travers.normalize();
+    _cote.crossVectors(manche, _travers);
+    this.pelle.quaternion.setFromRotationMatrix(_base.makeBasis(_cote, manche, _travers));
+    this.pelle.position.copy(poignee).addScaledVector(manche, 0.2);
+
+    // De combien le fer est enfoncé, et où en est le jet (0 puis une bosse au moment de jeter).
+    const enfonce = Math.min(1, Math.max(0, (0.3 - fer.y) / 0.4));
+    const jet = Math.max(0, Math.sin(Math.PI * Math.min(1, Math.max(0, (u - 0.62) / 0.36))));
+    const debut = Math.min(1, k * 10) * Math.min(1, (1 - k) * 10);
+    // Le sable sur la pelle : il apparaît quand elle fait levier, et part quand elle le jette.
+    const charge = Math.min(1, Math.max(0, (u - 0.5) / 0.08)) * (1 - Math.min(1, Math.max(0, (u - 0.84) / 0.05)));
+    this.pelletee!.visible = charge > 0.02;
+    this.pelletee!.scale.set(0.085 * charge, 0.11 * charge, 0.05 * charge);
+
+    // Le corps : penché sur la pelle quand elle s'enfonce, il se redresse et pivote vers le côté où il jette.
+    p.buste.rotation.set((0.4 + 0.3 * enfonce - 0.12 * jet) * debut, (-0.15 - 0.45 * jet) * debut, 0);
+    p.cou.rotation.x = (0.25 * enfonce + 0.05) * debut;
+    p.cou.rotation.y = -0.35 * jet * debut;
+    // Un pied en avant, les genoux qui plient quand la pelle s'enfonce.
+    p.jambeG.rotation.x = (-0.35 - 0.1 * enfonce) * debut;
+    p.genouG.rotation.x = (0.45 + 0.25 * enfonce) * debut;
+    p.jambeD.rotation.x = 0.22 * debut;
+    p.genouD.rotation.x = (0.15 + 0.2 * enfonce) * debut;
+    p.corps.position.y = -(0.08 + 0.1 * enfonce) * debut;
+
+    // Les mains : la droite tient la poignée, la gauche le manche un peu plus bas. On les amène dessus, dans le
+    // repère des épaules (qui a bougé avec le buste).
+    p.groupe.updateMatrixWorld(true);
+    const epaules = p.brasD.parent!;
+    const saisir = (epaule: THREE.Group, coude: THREE.Group, lelong: number) => {
+      _cible.copy(poignee).addScaledVector(manche, lelong);
+      p.groupe.localToWorld(_cible);
+      epaules.worldToLocal(_cible);
+      attraper(epaule, coude, _cible);
+    };
+    saisir(p.brasD, p.coudeD, 0.03);
+    // La gauche prend le manche là où il passe le plus près de son épaule (entre 25 et 75 cm de la poignée) :
+    // quand la pelle part de côté pour jeter le sable, elle glisse le long du manche au lieu de le lâcher.
+    p.groupe.worldToLocal(p.brasG.getWorldPosition(_tmp));
+    const prise = Math.min(0.75, Math.max(0.25, _tmp.sub(poignee).dot(manche)));
+    saisir(p.brasG, p.coudeG, Number.isFinite(prise) ? prise : MAIN_GAUCHE_PELLE);
+    poserMain(p.mainD, 0.97);
+    poserMain(p.mainG, 0.97);
+    this.pelle.updateMatrixWorld(true);
+    this.pelle.localToWorld(this.pointePelle.set(0, 1.02, 0.06));
+    return enfonce;
+  }
+
+  /**
+   * Il ramasse quelque chose posé devant lui (`k` de 0 à 1) : il plie les genoux et se penche, tend la main droite
+   * jusqu'au sable, se relève en ramenant l'objet devant lui, et le regarde un instant. Renvoie où est sa main
+   * droite (dans le monde) et de combien l'objet penche, pour que l'objet la suive.
+   */
+  ramasser(k: number): { main: THREE.Vector3; penche: number } {
+    this.poser(this.x, this.y, this.z, this.angle);
+    const p = this.perso;
+    const doux = (v: number) => {
+      const u = Math.min(1, Math.max(0, v));
+      return u * u * (3 - 2 * u);
+    };
+    // Descendre (jusqu'à 0,4), tenir l'objet (0,4 à 0,5), le ramener devant les yeux (0,5 à 0,75), le regarder.
+    const baisse = doux(k / 0.4) * (1 - doux((k - 0.48) / 0.27));
+    const regarde = doux((k - 0.5) / 0.25) * (1 - doux((k - 0.9) / 0.1));
+    // (Il s'accroupit vraiment : cuisses vers l'avant, genoux pliés, et le dos se penche loin vers le sable.)
+    p.buste.rotation.set(1.0 * baisse + 0.12 * regarde, 0, 0);
+    p.cou.rotation.set(0.2 * baisse + 0.3 * regarde, 0, 0);
+    p.jambeG.rotation.x = -1.2 * baisse;
+    p.genouG.rotation.x = 1.6 * baisse;
+    p.jambeD.rotation.x = -0.7 * baisse;
+    p.genouD.rotation.x = 1.5 * baisse;
+    // (Le bassin descend d'autant que les jambes pliées le permettent : les pieds restent sur le sable.)
+    p.corps.position.y = -0.27 * baisse;
+    // La main droite : au sable devant le pied, puis devant la poitrine, à hauteur des yeux qui la regardent.
+    _cible.set(0.12, 0.2, 0.5).lerp(_tmp.set(0.1, 1.25, 0.38), doux((k - 0.45) / 0.3));
+    p.groupe.updateMatrixWorld(true);
+    const epaules = p.brasD.parent!;
+    p.groupe.localToWorld(_cible);
+    const main = _cible.clone();
+    epaules.worldToLocal(_cible);
+    attraper(p.brasD, p.coudeD, _cible);
+    poserMain(p.mainD, 0.9 * doux((k - 0.36) / 0.08));
+    // La main gauche se pose sur le genou en descendant, puis vient aider à tenir l'objet.
+    p.brasG.rotation.set(-0.5 * baisse - 0.9 * regarde, 0, -0.15 + 0.35 * regarde);
+    p.coudeG.rotation.x = -0.6 * baisse - 1.3 * regarde;
+    poserMain(p.mainG, 0.4);
+    // (On calcule la vraie place de la main, une fois le bras posé, pour que la bouteille y soit bien.)
+    p.groupe.updateMatrixWorld(true);
+    p.coudeD.localToWorld(main.set(0, -0.3, 0.02));
+    return { main, penche: 1.2 * regarde };
+  }
+
+  /**
+   * Il ouvre un coffre posé devant lui (`k` de 0 à 1) : il pose un genou à terre (le droit), prend le couvercle à
+   * deux mains par son bord avant (`bord`, dans le monde), le soulève, regarde dedans, puis se relève.
+   * `ouvert` dit où en est le couvercle (0 à 1) : c'est lui qui guide les mains.
+   */
+  ouvrirCoffre(k: number, bord: THREE.Vector3): { ouvert: number } {
+    this.poser(this.x, this.y, this.z, this.angle);
+    const p = this.perso;
+    const doux = (v: number) => {
+      const u = Math.min(1, Math.max(0, v));
+      return u * u * (3 - 2 * u);
+    };
+    // Il descend (jusqu'à 0,18), tend les mains (0,16 à 0,28), soulève (0,3 à 0,55), lâche, regarde, se relève (0,8).
+    const genou = doux(k / 0.18) * (1 - doux((k - 0.8) / 0.18));
+    const prise = doux((k - 0.16) / 0.12) * (1 - doux((k - 0.58) / 0.1));
+    const ouvert = doux((k - 0.3) / 0.25);
+    const regarde = doux((k - 0.5) / 0.1) * (1 - doux((k - 0.78) / 0.1));
+    // Un genou à terre : la cuisse droite presque droite et le tibia couché derrière ; la jambe gauche en avant,
+    // le pied à plat, la cuisse à l'horizontale. Les hanches descendent de la longueur d'un tibia.
+    p.jambeD.rotation.x = -0.1 * genou;
+    p.genouD.rotation.x = 1.57 * genou;
+    p.jambeG.rotation.x = -1.5 * genou;
+    p.genouG.rotation.x = 1.5 * genou;
+    p.corps.position.y = -0.4 * genou;
+    // Le dos se penche vers le coffre pour l'ouvrir, puis se redresse un peu pour regarder dedans.
+    p.buste.rotation.set((0.25 + 0.2 * prise - 0.1 * regarde) * genou, 0, 0);
+    p.cou.rotation.set((0.3 + 0.15 * regarde) * genou, 0, 0);
+    // Les mains : posées sur les genoux, puis sur le bord du couvercle, de part et d'autre de la serrure.
+    p.groupe.updateMatrixWorld(true);
+    const epaules = p.brasD.parent!;
+    const bordLocal = p.groupe.worldToLocal(_tmp.copy(bord));
+    for (const [cote, epaule, coude, main] of [
+      [1, p.brasD, p.coudeD, p.mainD],
+      [-1, p.brasG, p.coudeG, p.mainG],
+    ] as const) {
+      _cible.set(cote * 0.13, 0.62, 0.32).lerp(_poignee.set(bordLocal.x + cote * 0.16, bordLocal.y + 0.02, bordLocal.z), prise);
+      p.groupe.localToWorld(_cible);
+      epaules.worldToLocal(_cible);
+      attraper(epaule, coude, _cible);
+      poserMain(main, 0.4 + 0.5 * prise);
+    }
+    return { ouvert };
+  }
+
+  /** Il range la pelle et se redresse. */
+  finirDeCreuser(): void {
+    if (this.pelle) this.pelle.visible = false;
+    this.canneMain.visible = this.canneSortie;
+    this.poser(this.x, this.y, this.z, this.angle);
   }
 
   private lunettes: THREE.Mesh | null = null;

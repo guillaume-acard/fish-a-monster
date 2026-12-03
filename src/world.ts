@@ -17,6 +17,7 @@ import {
   generateur,
   piece,
   teinter,
+  BOITE,
 } from './outils3d';
 import {
   AMBIANCE,
@@ -34,7 +35,7 @@ import {
   materiauEau,
 } from './shaders';
 
-import { VENT } from './vent';
+import { TEMPETE, VENT } from './vent';
 import { BORD_MAX, ILOTS, LARGE_MAX, LOBE2, LOBE3, RAYON_RIVAGE, distanceIle, eloignement, formeIle, rayonZone, versLeLarge } from './ile';
 
 export { BORD_MAX, ILOTS, LARGE_MAX, LOBE2, LOBE3, MONDE_MAX, RAYON_RIVAGE, contourIle, distanceIle, eloignement, formeIle, ilotA, rayonZone, versLeLarge, type Ilot } from './ile';
@@ -87,30 +88,52 @@ export const MAISON = { x: -131, z: -6, demiLargeur: 6.5, arriere: -5.5, avant: 
 export const PIECE_MAISON = { demiLargeur: 6, arriere: -5.1, avant: 3.6, hauteur: 2.8, porte: 0.8 };
 /** Le milieu des murs de côté (là où sont les fenêtres), dans le repère de la maison. */
 export const MILIEU_MAISON = (PIECE_MAISON.arriere + PIECE_MAISON.avant) / 2;
+/** Épaisseur des murs de la maison, prise vers l'extérieur (la pièce garde ses mesures). */
+export const EPAISSEUR_MURS = 0.12;
+type CoteMaison = 'arriere' | 'gauche' | 'droite' | 'facade';
 /** Hauteur du plancher de la maison (dans le monde). */
 export function plancherMaison(): number {
   return hauteurTerrain(MAISON.x, MAISON.z) + MAISON.dessus;
 }
-export const BOUTIQUE = { x: 20, z: 42, rayon: 4.8 };
+// (Les boutiques sont en haut de la plage, à la lisière de l'herbe : un village, pas des cabanes les pieds dans l'eau.)
+export const BOUTIQUE = { x: 20.7, z: 33.0, rayon: 4.8 };
 export const DEPART = { x: 0, z: 48 };
 /** Le hamac tendu entre deux palmiers (`cap` : la direction de l'un à l'autre) : on y fait la sieste. */
 export const HAMAC = { x: 10.2, z: 35.2, cap: 0.5, rayon: 2.6 };
 /** La cabane du tailleur (vêtements : sacs et chapeaux). */
-export const TAILLEUR = { x: -37.7, z: 26.4, rayon: 3.4 };
+export const TAILLEUR = { x: -32.8, z: 22.9, rayon: 3.4 };
 /** Le restaurant de la plage : on y vend ses poissons au cuisinier. `terrasse` : hauteur du dessus de sa terrasse. */
-export const RESTAURANT = { x: 39.9, z: 22.9, rayon: 3.6, terrasse: -0.25 };
+export const RESTAURANT = { x: 34.3, z: 19.7, rayon: 3.6, terrasse: -0.25 };
 /** Les trois bâtiments de l'île. */
 /** La cabane du vendeur de bateaux, sur la plage juste à côté de l'entrée du ponton. */
 /** (`cap` : sa façade est tournée vers le chemin qui vient de la plage du départ, pas vers la mer.) */
 export const CHANTIER = { x: -25.5, z: 45.5, rayon: 2.4, cap: 1.35 };
 /** Le kiosque des concours de pêche, à deux pas de la plage du départ (`cap` : sa façade regarde ceux qui arrivent). */
-export const CONCOURS = { x: -3, z: 45, rayon: 2.3, cap: 0.6 };
+export const CONCOURS = { x: -2.7, z: 39.9, rayon: 2.3, cap: 0.6 };
 /**
  * L'atelier des trophées, sur la terre de l'ouest, au bord du chemin de la maison : on y fait naturaliser un
  * poisson pour l'accrocher chez soi. (`cap` : sa façade regarde le chemin.)
  */
 export const ATELIER = { x: -104, z: -13.5, rayon: 2.3, cap: 0 };
-export const BATIMENTS = [BOUTIQUE, TAILLEUR, RESTAURANT, CHANTIER, CONCOURS, ATELIER];
+/**
+ * L'étal d'exploration, entre le kiosque des concours et le tailleur : on y achète les appareils photo et la
+ * pelle (`cap` : sa façade regarde la mer).
+ */
+export const EXPLORATION = { x: -17.5, z: 34.5, rayon: 2.3, cap: -0.47 };
+export const BATIMENTS = [BOUTIQUE, TAILLEUR, RESTAURANT, CHANTIER, CONCOURS, ATELIER, EXPLORATION];
+
+// ---------- Les aménagements de l'île (que le joueur finance au panneau des projets) ----------
+/** Le panneau des projets de l'île, au milieu du village, entre l'étal d'exploration et les concours. */
+export const PANNEAU_PROJETS = { x: -9, z: 33, rayon: 0.75, cap: 0.1 };
+/** L'aquarium public : un pavillon près du tailleur, sa grande vitre tournée vers le village. */
+export const AQUARIUM = { x: -21, z: 24.5, rayon: 4.7, cap: 0.66 };
+/** Le phare, sur la pointe de sable à l'est du village. */
+export const PHARE = { x: 47.5, z: 27.8, rayon: 3.2 };
+/** Le bout du ponton du départ, avant et après sa construction en grand ponton (il avance de 30 m vers le large). */
+const BOUT_PONTON = PONTON.z2;
+export const BOUT_GRAND_PONTON = PONTON.z2 + 30;
+/** Ce qui est construit en ce moment (voir `Monde.amenager`). */
+export const ILE = { phare: false, aquarium: false, grandPonton: false };
 
 /** Le chemin de terre, du pont à la porte de la maison : où il passe (z) à cette abscisse. Il serpente un peu. */
 const CHEMIN = { x1: -89.5, x2: -123.2, demiLargeur: 1.25 };
@@ -183,7 +206,8 @@ export const GRANDE_ILE = { x: 120, z: 980, rayon: 215, etirement: 1.45, sommet:
 const INTENSITE_REFLETS = 0.62;
 
 /** Les ombres portées : côté de la carte d'ombres (en points) et demi-largeur de la zone ombrée autour du joueur (m). */
-const TAILLE_OMBRES = 4096;
+/** Côté de la carte d'ombres, en points (réglable dans les options graphiques). */
+let tailleOmbres = 4096;
 const PORTEE_OMBRES = 42;
 const _dirOmbre = new THREE.Vector3();
 const _droiteOmbre = new THREE.Vector3();
@@ -192,6 +216,9 @@ const _centreOmbre = new THREE.Vector3();
 
 /** Tous les obstacles de l'île, remplis à la création du monde. */
 export const OBSTACLES: Obstacle[] = [];
+
+/** Options graphiques : jusqu'où l'on dessine les petits détails (1 = aussi loin que prévu, 0,6 = seulement tout près). */
+export const REGLAGES_DETAILS = { portee: 1 };
 
 export interface Remous {
   x: number;
@@ -359,6 +386,10 @@ export function estMarchable(x: number, z: number): boolean {
   if (Math.hypot(x - CHANTIER.x, z - CHANTIER.z) < CHANTIER.rayon) return false;
   if (Math.hypot(x - CONCOURS.x, z - CONCOURS.z) < CONCOURS.rayon) return false;
   if (Math.hypot(x - ATELIER.x, z - ATELIER.z) < ATELIER.rayon) return false;
+  if (Math.hypot(x - EXPLORATION.x, z - EXPLORATION.z) < EXPLORATION.rayon) return false;
+  if (Math.hypot(x - PANNEAU_PROJETS.x, z - PANNEAU_PROJETS.z) < PANNEAU_PROJETS.rayon) return false;
+  if (ILE.aquarium && Math.hypot(x - AQUARIUM.x, z - AQUARIUM.z) < AQUARIUM.rayon) return false;
+  if (ILE.phare && Math.hypot(x - PHARE.x, z - PHARE.z) < PHARE.rayon) return false;
   // Tant que la barrière du ponton est fermée, on ne va pas plus loin que son entrée.
   if (VILLAGE.pontonFerme && z > PONTON.z1 + 1 && Math.abs(x - PONTON.x) < PONTON.demiLargeur + 0.4 && z < PONTON.z2 + 1) return false;
   // Les îlots rocheux : de gros blocs partout, impossible d'y poser le pied.
@@ -415,6 +446,8 @@ const COULEURS = {
   cielNuit: new THREE.Color(0x3c4c80),
   solJour: new THREE.Color(0xdcc48c),
   solNuit: new THREE.Color(0x1c2030),
+  orage: new THREE.Color(),
+  eclair: new THREE.Color(0xdfe8ff),
 };
 
 /** Nom du moment de la journée et son pictogramme, pour l'affichage. */
@@ -466,11 +499,20 @@ export class Monde {
   private pieuxMarins: { x: number; z: number; rayon: number }[] = [];
   /** Le dessus des gros rochers (plage et îlots) : les mouettes viennent s'y poser. */
   perchoirs: THREE.Vector3[] = [];
+  /** Les lots de petits détails (herbe, fleurs, coquillages…), cachés quand ils sont trop loin. */
+  private details: { objet: THREE.Object3D; x: number; z: number; rayon: number; portee: number }[] = [];
+  /** Le rocher de chaque perchoir (même ordre) : les lézards s'y posent à même la pierre. */
+  rochersPerches: THREE.Object3D[] = [];
+  /** Le cœur de la couronne des cocotiers de l'île principale : le perroquet vole de l'un à l'autre. */
+  cocotiers: THREE.Vector3[] = [];
+  /** Le sommet des buissons : les papillons y butinent le jour, les lucioles y dansent la nuit. */
+  buissons: THREE.Vector3[] = [];
   /** Ce qui ferme les lieux du village tant qu'ils ne sont pas ouverts : volets des boutiques, barrière du ponton. */
-  private fermetures: { boutique: THREE.Object3D | null; tailleur: THREE.Object3D | null; ponton: THREE.Object3D | null } = { boutique: null, tailleur: null, ponton: null };
+  private fermetures: { boutique: THREE.Object3D | null; tailleur: THREE.Object3D | null; ponton: THREE.Object3D | null; exploration: THREE.Object3D | null } = { boutique: null, tailleur: null, ponton: null, exploration: null };
 
   /** Ouvre ou ferme les lieux du village (le joueur les débloque peu à peu avec ses badges). */
-  village(ouvert: { boutique: boolean; tailleur: boolean; ponton: boolean }): void {
+  village(ouvert: { boutique: boolean; tailleur: boolean; ponton: boolean; exploration: boolean }): void {
+    if (this.fermetures.exploration) this.fermetures.exploration.visible = !ouvert.exploration;
     if (this.fermetures.boutique) this.fermetures.boutique.visible = !ouvert.boutique;
     if (this.fermetures.tailleur) this.fermetures.tailleur.visible = !ouvert.tailleur;
     if (this.fermetures.ponton) this.fermetures.ponton.visible = !ouvert.ponton;
@@ -778,8 +820,380 @@ export class Monde {
     this.scene.add(g);
   }
 
+  /**
+   * L'étal d'exploration : une cabane d'aventurier au toit de toile kaki, une longue-vue sur le toit, une carte
+   * au mur, un appareil photo sur le comptoir et une pelle contre le mur. On y achète de quoi explorer l'île.
+   */
+  private creerExploration(): void {
+    const g = new THREE.Group();
+    const p: THREE.BufferGeometry[] = [];
+    const mur = 0xe9dfc3;
+    const kaki = 0x6b7f45;
+    const kakiClair = 0x93a866;
+    const bois = 0x9c6644;
+    const boisFonce = 0x5e3d26;
+    const noir = 0x23262b;
+    const laiton = 0xd4a640;
+    // Un socle en planches (le sable penche), le plancher, trois murs et un comptoir ouvert sur l'avant.
+    p.push(boite(bois, 3.7, 0.7, 3.0, 0, -0.35, 0.15), boite(boisFonce, 2.9, 0.3, 1.9, 0, -0.15, 0));
+    p.push(boite(mur, 3.0, 2.9, 0.12, 0, 1.15, -1.0));
+    for (const s of [-1, 1]) p.push(boite(mur, 0.12, 2.9, 2.0, s * 1.44, 1.15, 0));
+    p.push(boite(mur, 3.0, 1.3, 0.12, 0, 0.35, 1.0), boite(kaki, 3.0, 0.45, 0.12, 0, 2.38, 1.0));
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) p.push(boite(boisFonce, 0.16, 3.0, 0.16, sx * 1.46, 1.15, sz * 1.0));
+    p.push(boite(bois, 3.3, 0.1, 0.65, 0, 1.05, 1.15));
+    // Le toit : une toile kaki à larges bandes, tendue en pente, et son bandeau.
+    const bande = 3.9 / 6;
+    for (let i = 0; i < 6; i++) p.push(boite(i % 2 ? kakiClair : kaki, bande, 0.14, 3.1, -1.95 + (i + 0.5) * bande, 2.75, 0.15, 0.13, 0, 0));
+    p.push(boite(0xf1e9d2, 3.92, 0.06, 0.5, 0, 2.61, 1.55, 0.13, 0, 0));
+    // Sur le toit : une longue-vue de laiton sur son pied, pointée vers le large.
+    p.push(cylindre(boisFonce, 0.05, 0.5, 0, 3.1, -0.1), cylindre(laiton, 0.075, 0.75, 0, 3.42, 0.05, 1.3, 0, 0), cylindre(laiton, 0.095, 0.2, 0, 3.52, 0.42, 1.3, 0, 0), cylindre(noir, 0.06, 0.08, 0, 3.31, -0.36, 1.3, 0, 0));
+    // Au mur du fond : la carte de l'île (la mer, l'île, une croix rouge), et une paire de jumelles pendue à son clou.
+    p.push(boite(0xf4e3b5, 1.5, 0.95, 0.03, -0.45, 1.85, -0.92), boite(0x9ad1e3, 1.36, 0.81, 0.035, -0.45, 1.85, -0.92));
+    p.push(boule(0xe9d38a, 0.3, -0.5, 1.85, -0.9, 1.3, 0.8, 0.12), boule(0x7fb069, 0.17, -0.55, 1.88, -0.89, 1.2, 0.8, 0.12));
+    p.push(boite(0xc1121f, 0.16, 0.035, 0.02, -0.08, 1.68, -0.89, 0, 0, 0.78), boite(0xc1121f, 0.16, 0.035, 0.02, -0.08, 1.68, -0.89, 0, 0, -0.78));
+    for (const s of [-1, 1]) p.push(cylindre(noir, 0.06, 0.2, 0.85 + s * 0.075, 1.75, -0.86), cylindre(0x9ad1e3, 0.05, 0.02, 0.85 + s * 0.075, 1.645, -0.86));
+    p.push(boite(noir, 0.1, 0.05, 0.05, 0.85, 1.8, -0.86));
+    // Sur le comptoir : un appareil photo (le boîtier, l'objectif, le déclencheur), une boussole et un carnet.
+    p.push(boite(noir, 0.3, 0.19, 0.13, -0.8, 1.2, 1.2), cylindre(0x3a3f47, 0.075, 0.12, -0.8, 1.2, 1.31, Math.PI / 2, 0, 0), cylindre(0x9ad1e3, 0.055, 0.02, -0.8, 1.2, 1.375, Math.PI / 2, 0, 0));
+    p.push(boite(0xc9d1d9, 0.08, 0.03, 0.06, -0.88, 1.31, 1.2), boite(noir, 0.1, 0.05, 0.08, -0.74, 1.32, 1.2));
+    p.push(cylindre(laiton, 0.08, 0.03, 0.75, 1.115, 1.22), cylindre(0xfdfdfd, 0.065, 0.032, 0.75, 1.117, 1.22), boite(0xc1121f, 0.09, 0.006, 0.014, 0.75, 1.136, 1.22, 0, 0.6, 0));
+    p.push(boite(0x2d6a4f, 0.26, 0.035, 0.34, 0.25, 1.118, 1.2, 0, 0.25, 0));
+    // Contre le mur de droite, dehors : une pelle, le fer planté dans le sable.
+    p.push(cylindre(bois, 0.025, 1.3, 1.62, 0.72, 0.55, 0, 0, 0.1), boite(0x8d99a6, 0.2, 0.3, 0.03, 1.68, 0.12, 0.55, 0, 0, 0.1), boite(bois, 0.16, 0.035, 0.035, 1.555, 1.37, 0.55, 0, 0, 0.1));
+    g.add(assembler(p));
+
+    // Enseigne.
+    const toile = document.createElement('canvas');
+    toile.width = 512;
+    toile.height = 96;
+    const c = toile.getContext('2d')!;
+    c.fillStyle = '#4c5d2f';
+    c.fillRect(0, 0, 512, 96);
+    c.fillStyle = '#ffe9a8';
+    c.font = 'bold 50px "Trebuchet MS", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('📷 EXPLORATION', 256, 52);
+    const texture = new THREE.CanvasTexture(toile);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const enseigne = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.43), new THREE.MeshStandardMaterial({ map: texture }));
+    enseigne.position.set(0, 2.38, 1.07);
+    g.add(enseigne);
+
+    const lampeInterieure = new THREE.PointLight(0xffe2b0, 3, 5, 1.4);
+    lampeInterieure.position.set(0, 2.2, 0.1);
+    const lumiere = new THREE.PointLight(0xffc56b, 0, 10, 1.6);
+    lumiere.position.set(0, 2.2, 1.8);
+    g.add(lampeInterieure, lumiere);
+    this.lampes.push(lumiere);
+
+    // Tant que l'étal n'est pas ouvert : un volet de planches devant le comptoir, et une pancarte.
+    {
+      const volet = new THREE.Group();
+      const planches: THREE.BufferGeometry[] = [boite(kaki, 2.78, 1.15, 0.08, 0, 1.58, 1.02)];
+      for (let x = -1.2; x < 1.3; x += 0.4) planches.push(boite(0x4c5d2f, 0.03, 1.15, 0.09, x, 1.58, 1.02));
+      const pancarte = this.pancarte('Ouvre après 3 espèces', 1.8);
+      pancarte.position.set(0, 1.6, 1.08);
+      volet.add(assembler(planches), pancarte);
+      volet.visible = false;
+      g.add(volet);
+      this.fermetures.exploration = volet;
+    }
+
+    g.position.set(EXPLORATION.x, hauteurTerrain(EXPLORATION.x, EXPLORATION.z), EXPLORATION.z);
+    g.rotation.y = EXPLORATION.cap;
+    this.scene.add(g);
+  }
+
+  // ---------- Les aménagements de l'île ----------
+
+  /** De 0 le jour à 1 en pleine nuit (mis à jour avec le ciel). */
+  private nuit = 0;
+  private phare = new THREE.Group();
+  private faisceau = new THREE.Group();
+  private matFaisceau: THREE.MeshBasicMaterial | null = null;
+  private aquarium = new THREE.Group();
+  /** Les poissons de l'aquarium : chacun va et vient le long de la vitre, à sa hauteur et à son rythme. */
+  private poissonsAquarium: { modele: THREE.Object3D; y: number; z: number; vitesse: number; phase: number; ampleur: number }[] = [];
+  /** Le prolongement du ponton (caché tant qu'il n'est pas construit), ses obstacles et ses pieux. */
+  private grandPonton: { groupe: THREE.Group; obstacles: typeof OBSTACLES; pieux: { x: number; z: number; rayon: number }[]; pose: boolean } | null = null;
+
+  /** Une enseigne peinte : un texte clair sur un fond de couleur. */
+  private enseigne(texte: string, fond: string, largeur: number, hauteur: number): THREE.Mesh {
+    const toile = document.createElement('canvas');
+    toile.width = 512;
+    toile.height = Math.round((512 * hauteur) / largeur);
+    const c = toile.getContext('2d')!;
+    c.fillStyle = fond;
+    c.fillRect(0, 0, toile.width, toile.height);
+    c.fillStyle = '#fff3cf';
+    c.font = `bold ${Math.round(toile.height * 0.52)}px "Trebuchet MS", sans-serif`;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(texte, 256, toile.height * 0.55, 490);
+    const texture = new THREE.CanvasTexture(toile);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.Mesh(new THREE.PlaneGeometry(largeur, hauteur), new THREE.MeshStandardMaterial({ map: texture }));
+  }
+
+  /**
+   * Le panneau des projets : un tableau d'affichage sous un petit toit, couvert d'affiches et de plans. C'est là
+   * qu'on finance les aménagements de l'île.
+   */
+  private creerPanneauProjets(): void {
+    const g = new THREE.Group();
+    const bois = 0x8a5a33;
+    const sombre = 0x5f3d22;
+    const p: THREE.BufferGeometry[] = [];
+    for (const s of [-1, 1]) p.push(boite(sombre, 0.12, 2.5, 0.12, s * 0.95, 1.25, 0));
+    // Le tableau de liège, son cadre, et le petit toit à deux pans.
+    p.push(boite(0xc89f6a, 1.8, 1.05, 0.05, 0, 1.45, 0.02), boite(bois, 1.92, 0.08, 0.08, 0, 2.0, 0.03), boite(bois, 1.92, 0.08, 0.08, 0, 0.9, 0.03));
+    for (const s of [-1, 1]) p.push(boite(0x9b2f1f, 1.2, 0.05, 0.55, s * 0.5, 2.62, 0, 0, 0, s * -0.42));
+    // Les affiches : des plans et des dessins (un phare, un ponton, un poisson), punaisés un peu de travers.
+    const affiches: [number, number, number, number, number, number][] = [
+      [-0.55, 1.62, 0.5, 0.42, 0xfdf6e3, 0.05],
+      [0.05, 1.55, 0.42, 0.55, 0xe8f4fb, -0.04],
+      [0.6, 1.66, 0.45, 0.36, 0xfff2c9, 0.07],
+      [-0.4, 1.12, 0.6, 0.3, 0xf6e1d3, -0.03],
+      [0.45, 1.13, 0.5, 0.32, 0xe3f2e1, 0.04],
+    ];
+    for (const [x, y, l, h, couleur, angle] of affiches) {
+      p.push(boite(couleur, l, h, 0.012, x, y, 0.055, 0, 0, angle));
+      p.push(boule(0xc1121f, 0.018, x, y + h / 2 - 0.04, 0.065));
+    }
+    // Quelques traits de plan sur les affiches.
+    p.push(boite(0xc1121f, 0.05, 0.26, 0.004, -0.55, 1.6, 0.064), boite(0xffffff, 0.05, 0.04, 0.004, -0.55, 1.66, 0.066));
+    p.push(boite(0x8a5a33, 0.3, 0.035, 0.004, 0.05, 1.5, 0.064), boite(0x2a9d8f, 0.24, 0.1, 0.004, 0.6, 1.66, 0.064));
+    g.add(assembler(p));
+    const titre = this.enseigne('🏝️ PROJETS DE L’ÎLE', '#2a5d6b', 1.7, 0.26);
+    titre.position.set(0, 2.24, 0.06);
+    g.add(titre);
+    g.position.set(PANNEAU_PROJETS.x, hauteurTerrain(PANNEAU_PROJETS.x, PANNEAU_PROJETS.z), PANNEAU_PROJETS.z);
+    g.rotation.y = PANNEAU_PROJETS.cap;
+    this.scene.add(g);
+  }
+
+  /**
+   * Le phare : une tour rayée rouge et blanc sur un socle de pierre, une galerie, la lanterne vitrée et son dôme.
+   * La nuit, deux faisceaux de lumière tournent au-dessus de la mer.
+   */
+  private creerPhare(): void {
+    const g = this.phare;
+    const p: THREE.BufferGeometry[] = [];
+    const HAUT = 13;
+    // Le socle de pierre et la petite maison du gardien collée à la tour.
+    p.push(piece(new THREE.CylinderGeometry(2.3, 2.6, 0.9, 20), 0x9c9a92, 0, 0.45, 0));
+    p.push(boite(0xf1ece0, 2.6, 2.2, 2.4, 2.4, 1.1, 0), boite(0xb3261e, 2.9, 0.12, 2.7, 2.4, 2.3, 0));
+    p.push(boite(0x6d4a28, 0.8, 1.5, 0.06, 2.4, 0.75, 1.22), boite(0x8ecae6, 0.6, 0.55, 0.06, 1.6, 1.35, 1.22), boite(0x8ecae6, 0.6, 0.55, 0.06, 3.2, 1.35, 1.22));
+    // La tour, qui s'affine en montant : des troncons blancs et rouges.
+    const troncons = 6;
+    for (let i = 0; i < troncons; i++) {
+      const y0 = 0.9 + (i * (HAUT - 0.9)) / troncons;
+      const y1 = 0.9 + ((i + 1) * (HAUT - 0.9)) / troncons;
+      const r0 = 1.75 - (0.6 * (y0 - 0.9)) / (HAUT - 0.9);
+      const r1 = 1.75 - (0.6 * (y1 - 0.9)) / (HAUT - 0.9);
+      p.push(piece(new THREE.CylinderGeometry(r1, r0, y1 - y0, 24), i % 2 ? 0xc1121f : 0xf7f3ea, 0, (y0 + y1) / 2, 0));
+    }
+    // La porte et des fenêtres en hublot, en spirale.
+    p.push(boite(0x5f3d22, 0.75, 1.5, 0.12, 0, 1.65, 1.7));
+    for (let i = 0; i < 4; i++) {
+      const a = 0.6 + i * 1.9;
+      const y = 3.2 + i * 2.2;
+      const r = 1.75 - (0.6 * (y - 0.9)) / (HAUT - 0.9) + 0.02;
+      p.push(piece(new THREE.CylinderGeometry(0.2, 0.2, 0.08, 14), 0x2d3f66, Math.sin(a) * r, y, Math.cos(a) * r, Math.PI / 2, a, 0));
+    }
+    // La galerie : un plancher qui déborde, une rambarde, puis la lanterne et son dôme rouge coiffé d'une boule.
+    p.push(piece(new THREE.CylinderGeometry(1.75, 1.75, 0.18, 24), 0x2b2d42, 0, HAUT + 0.09, 0));
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
+      p.push(cylindre(0x2b2d42, 0.025, 0.85, Math.sin(a) * 1.65, HAUT + 0.6, Math.cos(a) * 1.65));
+    }
+    p.push(piece(new THREE.TorusGeometry(1.65, 0.035, 6, 40), 0x2b2d42, 0, HAUT + 1.02, 0, Math.PI / 2));
+    p.push(piece(new THREE.CylinderGeometry(1.0, 1.0, 0.2, 20), 0x2b2d42, 0, HAUT + 0.28, 0));
+    p.push(piece(new THREE.CylinderGeometry(0.95, 0.95, 0.15, 20), 0x2b2d42, 0, HAUT + 1.95, 0));
+    p.push(piece(new THREE.ConeGeometry(1.1, 1.0, 20), 0xb3261e, 0, HAUT + 2.5, 0), boule(0x2b2d42, 0.16, 0, HAUT + 3.05, 0));
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      p.push(cylindre(0x2b2d42, 0.03, 1.6, Math.sin(a) * 0.93, HAUT + 1.15, Math.cos(a) * 0.93));
+    }
+    const tour = assembler(p);
+    tour.castShadow = true;
+    g.add(tour);
+    // La lanterne : du verre qui luit, et la lampe au milieu.
+    const verre = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 1.5, 20, 1, true), this.lueurs);
+    verre.position.y = HAUT + 1.15;
+    g.add(verre);
+    const lumiere = new THREE.PointLight(0xffe7a3, 0, 45, 1.4);
+    lumiere.position.y = HAUT + 1.15;
+    g.add(lumiere);
+    this.lampes.push(lumiere);
+    // Les deux faisceaux : de longs cônes de lumière, opposés, qui tournent lentement.
+    // (La lumière s'éteint en s'éloignant de la lanterne : les sommets sont de plus en plus sombres, et en mélange
+    // additif le noir ne se voit pas. Deux cônes l'un dans l'autre, un fin et vif, un large et pâle, adoucissent le bord.)
+    this.matFaisceau = new THREE.MeshBasicMaterial({ color: 0xfff1b8, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+    const LONGUEUR = 60;
+    for (const sens of [1, -1]) {
+      for (const [rayon, force] of [[1.1, 1], [2.6, 0.45]] as const) {
+        const geo = new THREE.ConeGeometry(rayon, LONGUEUR, 20, 8, true);
+        // (Le sommet du cône est dans la lanterne ; il s'ouvre vers le large, en penchant à peine vers la mer.)
+        geo.translate(0, -LONGUEUR / 2, 0);
+        const pos = geo.attributes.position;
+        const couleurs = new Float32Array(pos.count * 3);
+        for (let i = 0; i < pos.count; i++) {
+          const u = Math.min(1, -pos.getY(i) / LONGUEUR);
+          const v = force * Math.pow(1 - u, 1.6);
+          couleurs.set([v, v, v], i * 3);
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(couleurs, 3));
+        const cone = new THREE.Mesh(geo, this.matFaisceau);
+        cone.rotation.z = sens * (Math.PI / 2 - 0.04);
+        this.faisceau.add(cone);
+      }
+    }
+    this.faisceau.position.y = HAUT + 1.15;
+    g.add(this.faisceau);
+    g.position.set(PHARE.x, hauteurTerrain(PHARE.x, PHARE.z), PHARE.z);
+    // (La maison du gardien est du côté de la terre.)
+    g.rotation.y = Math.atan2(PHARE.z, -PHARE.x);
+    g.visible = false;
+    this.scene.add(g);
+  }
+
+  /**
+   * L'aquarium public : un pavillon blanc au toit bleu arrondi. Sa façade est une grande vitre derrière laquelle
+   * nagent des poissons, au-dessus du sable et des algues ; on entre par une porte en arc, sous l'enseigne.
+   */
+  private creerAquarium(): void {
+    const g = this.aquarium;
+    const p: THREE.BufferGeometry[] = [];
+    const L = 4.4; // demi-largeur
+    const P = 3.0; // demi-profondeur
+    const H = 3.4;
+    const blanc = 0xf4f1ea;
+    // Le soubassement de pierre et le parvis.
+    p.push(boite(0xb8b2a3, L * 2 + 0.4, 0.4, P * 2 + 0.4, 0, 0.2, 0), boite(0xd9cfb8, 3.2, 0.06, 1.8, 2.4, 0.03, P + 1.0));
+    // Les murs : le fond, les côtés, et la façade autour de la vitre (de -3 à 1, de 0,8 à 2,6 m) et de la porte (à droite).
+    p.push(boite(blanc, L * 2, H, 0.25, 0, 0.4 + H / 2, -P));
+    for (const s of [-1, 1]) p.push(boite(blanc, 0.25, H, P * 2, s * L, 0.4 + H / 2, 0));
+    p.push(boite(blanc, L - 3 + 0.1, H, 0.25, -(L + 3) / 2, 0.4 + H / 2, P));
+    p.push(boite(blanc, 4.0, 0.4, 0.25, -1, 0.6, P), boite(blanc, 4.0, H - 2.2, 0.25, -1, 0.4 + 2.2 + (H - 2.2) / 2 + 0.2, P));
+    p.push(boite(blanc, 0.6, H, 0.25, 1.3, 0.4 + H / 2, P), boite(blanc, L - 3.4, H, 0.25, 3.4 + (L - 3.4) / 2 - 0.1, 0.4 + H / 2, P));
+    p.push(boite(blanc, 1.8, H - 2.3, 0.25, 2.5, 0.4 + 2.3 + (H - 2.3) / 2, P));
+    // La porte (deux battants bleus) et le cadre de la vitre.
+    p.push(boite(0x1d6fa3, 0.85, 2.2, 0.08, 2.08, 1.5, P + 0.06), boite(0x1d6fa3, 0.85, 2.2, 0.08, 2.92, 1.5, P + 0.06));
+    p.push(boite(0xd9a441, 0.04, 0.3, 0.1, 2.42, 1.5, P + 0.12), boite(0xd9a441, 0.04, 0.3, 0.1, 2.58, 1.5, P + 0.12));
+    for (const [w, h, x, y] of [[4.1, 0.12, -1, 0.8], [4.1, 0.12, -1, 2.6], [0.12, 1.9, -3.03, 1.7], [0.12, 1.9, 1.03, 1.7]] as const) p.push(boite(0x1d6fa3, w, h, 0.32, x, y, P));
+    // Le bassin derrière la vitre : un fond bleu sombre, du sable, des rochers et des algues.
+    p.push(boite(0x0b3d63, 4.0, 1.8, 0.05, -1, 1.7, P - 1.3), boite(0xe3cf9a, 4.0, 0.2, 1.3, -1, 0.85, P - 0.65));
+    for (const [x, z, r] of [[-2.4, P - 0.9, 0.28], [-0.2, P - 1.0, 0.36], [0.6, P - 0.7, 0.2]] as const) p.push(boule(0x6c757d, r, x, 0.95, z, 1.2, 0.8, 1));
+    for (let i = 0; i < 9; i++) {
+      const x = -2.8 + i * 0.47;
+      p.push(cylindre(i % 2 ? 0x2d6a4f : 0x52b788, 0.035, 0.5 + (i % 3) * 0.25, x, 1.15 + (i % 3) * 0.12, P - 1.1 + (i % 4) * 0.12, 0, 0, (i % 2 ? 1 : -1) * 0.15));
+    }
+    // Le toit : une voûte bleue posée sur les murs, et ses deux pignons.
+    const voute = new THREE.CylinderGeometry(P + 0.4, P + 0.4, L * 2 + 0.5, 24, 1, false, -Math.PI / 2, Math.PI);
+    voute.scale(1, 1, 0.4);
+    p.push(piece(voute, 0x2a7fb5, 0, 0.4 + H, 0, 0, 0, Math.PI / 2));
+    // Des hublots sur les côtés, et deux lanternes près de la porte.
+    for (const s of [-1, 1]) for (const z of [-1.4, 0.6]) p.push(piece(new THREE.CylinderGeometry(0.32, 0.32, 0.08, 16), 0x8ecae6, s * (L + 0.13), 2.3, z, 0, 0, Math.PI / 2));
+    for (const x of [1.55, 3.45]) p.push(boule(0xffe08a, 0.11, x, 2.75, P + 0.25), boite(0x2b2d42, 0.05, 0.05, 0.25, x, 2.85, P + 0.15));
+    const corps = assembler(p);
+    corps.castShadow = true;
+    corps.receiveShadow = true;
+    g.add(corps);
+    // L'eau du bassin, vue par la vitre : un bleu clair un peu transparent devant le fond.
+    const eau = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 1.8), new THREE.MeshStandardMaterial({ color: 0x4cc9f0, transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0.1, depthWrite: false }));
+    eau.position.set(-1, 1.7, P + 0.02);
+    g.add(eau);
+    const lampe = new THREE.PointLight(0x7fd8ff, 0, 7, 1.5);
+    lampe.position.set(-1, 2.2, P - 0.4);
+    g.add(lampe);
+    this.lampes.push(lampe);
+    // Les poissons du bassin.
+    const especes = ['coryphene', 'rouget', 'vieille', 'saint-pierre', 'maquereau', 'grondin'];
+    especes.forEach((id, i) => {
+      const modele = creerPoisson(id);
+      modele.scale.setScalar(0.32 + (i % 3) * 0.07);
+      g.add(modele);
+      this.poissonsAquarium.push({ modele, y: 1.15 + (i % 3) * 0.42, z: P - 0.95 + (i % 2) * 0.45, vitesse: 0.28 + (i % 4) * 0.07, phase: i * 1.7, ampleur: 1.5 + (i % 2) * 0.25 });
+    });
+    const titre = this.enseigne('🐠 AQUARIUM', '#1d6fa3', 3.2, 0.55);
+    titre.position.set(-1, 3.15, P + 0.14);
+    g.add(titre);
+    g.position.set(AQUARIUM.x, hauteurTerrain(AQUARIUM.x, AQUARIUM.z), AQUARIUM.z);
+    g.rotation.y = AQUARIUM.cap;
+    g.visible = false;
+    this.scene.add(g);
+  }
+
+  /**
+   * Le prolongement du ponton du départ : un tronçon de plus, avec ses pieux et ses lanternes au bout. On le
+   * construit tout de suite, mais caché ; ses obstacles et ses pieux ne comptent qu'une fois le ponton bâti.
+   */
+  private creerGrandPonton(): void {
+    const avantScene = this.scene.children.length;
+    const avantObstacles = OBSTACLES.length;
+    const avantPieux = this.pieuxMarins.length;
+    const avantLampes = this.lampes.length;
+    this.creerPonton({ ...PONTON, z1: BOUT_PONTON - 0.5, z2: BOUT_GRAND_PONTON });
+    const groupe = new THREE.Group();
+    groupe.add(...this.scene.children.splice(avantScene));
+    // (Ses lampes restent dans la liste : cachées avec le ponton, elles n'éclairent rien tant qu'il n'est pas bâti.)
+    void avantLampes;
+    groupe.visible = false;
+    this.scene.add(groupe);
+    this.grandPonton = { groupe, obstacles: OBSTACLES.splice(avantObstacles), pieux: this.pieuxMarins.splice(avantPieux), pose: false };
+  }
+
+  /** Montre (ou cache) ce que le joueur a fait construire sur l'île. */
+  amenager(etat: { phare: boolean; aquarium: boolean; grandPonton: boolean }): void {
+    ILE.phare = etat.phare;
+    ILE.aquarium = etat.aquarium;
+    ILE.grandPonton = etat.grandPonton;
+    this.phare.visible = etat.phare;
+    this.aquarium.visible = etat.aquarium;
+    PONTON.z2 = etat.grandPonton ? BOUT_GRAND_PONTON : BOUT_PONTON;
+    const g = this.grandPonton;
+    if (g && g.pose !== etat.grandPonton) {
+      g.pose = etat.grandPonton;
+      g.groupe.visible = etat.grandPonton;
+      if (etat.grandPonton) {
+        OBSTACLES.push(...g.obstacles);
+        this.pieuxMarins.push(...g.pieux);
+      } else {
+        for (const o of g.obstacles) {
+          const i = OBSTACLES.indexOf(o);
+          if (i >= 0) OBSTACLES.splice(i, 1);
+        }
+        for (const pieu of g.pieux) {
+          const i = this.pieuxMarins.indexOf(pieu);
+          if (i >= 0) this.pieuxMarins.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  /** Le faisceau du phare tourne (et ne se voit que la nuit, ou dans la tempête) ; les poissons de l'aquarium nagent. */
+  private majAmenagements(dt: number, t: number): void {
+    if (this.phare.visible && this.matFaisceau) {
+      this.faisceau.rotation.y -= dt * 0.55;
+      this.matFaisceau.opacity = 0.5 * Math.max(this.nuit, 0.7 * TEMPETE.force);
+      this.faisceau.visible = this.matFaisceau.opacity > 0.004;
+    }
+    if (this.aquarium.visible) {
+      for (const f of this.poissonsAquarium) {
+        const u = t * f.vitesse + f.phase;
+        f.modele.position.set(-1 + Math.sin(u) * f.ampleur, f.y + Math.sin(u * 2.3) * 0.05, f.z);
+        // (Il nage la tête en avant : vers +x à l'aller, vers -x au retour.)
+        f.modele.rotation.y = Math.cos(u) >= 0 ? 0 : Math.PI;
+      }
+    }
+  }
+
   private modelesPalmiers: { tronc: THREE.BufferGeometry; palmes: THREE.BufferGeometry; sommet: THREE.Vector3 }[] = [];
   private matPalmes: THREE.Material | null = null;
+  /** Le tronc des palmiers : une vraie écorce annelée (ou, sans l'image, le bois peint des autres objets). */
+  private matTronc: THREE.Material = MAT_PEINT;
   private hasard = generateur(1234);
 
   constructor(private scene: THREE.Scene) {
@@ -796,14 +1210,20 @@ export class Monde {
     this.creerRestaurant();
     this.creerChantier();
     this.creerConcours();
+    this.creerExploration();
+    this.creerPanneauProjets();
+    this.creerPhare();
+    this.creerAquarium();
     this.creerAtelier();
     this.creerChemin();
     for (const ponton of PONTONS) this.creerPonton(ponton);
+    this.creerGrandPonton();
     this.creerPont();
     this.creerMaison();
     this.creerIlots();
     this.creerCoquillages();
     this.creerPetitsCoquillages();
+    this.creerRochesSousMarines();
     this.creerHamac();
     this.creerGrandeIle();
     this.creerBouees();
@@ -882,7 +1302,7 @@ export class Monde {
     this.scene.add(this.hemi);
     this.soleil = new THREE.DirectionalLight(0xfff1d0, 2.6);
     this.soleil.castShadow = true;
-    this.soleil.shadow.mapSize.set(TAILLE_OMBRES, TAILLE_OMBRES);
+    this.soleil.shadow.mapSize.set(tailleOmbres, tailleOmbres);
     const cam = this.soleil.shadow.camera;
     cam.left = cam.bottom = -PORTEE_OMBRES;
     cam.right = cam.top = PORTEE_OMBRES;
@@ -935,6 +1355,17 @@ export class Monde {
 
     COULEURS.zenith.copy(COULEURS.zenithNuit).lerp(COULEURS.zenithJour, jour).lerp(COULEURS.zenithCouchant, crepuscule * 0.45);
     COULEURS.horizon.copy(COULEURS.horizonNuit).lerp(COULEURS.horizonJour, jour).lerp(COULEURS.horizonCouchant, crepuscule * 0.85);
+    // La tempête : le ciel tourne au gris d'ardoise, et chaque éclair le blanchit un instant.
+    const orage = TEMPETE.force;
+    const eclair = TEMPETE.eclair;
+    if (orage > 0.001) {
+      COULEURS.zenith.lerp(COULEURS.orage.setRGB(0.1, 0.12, 0.16).multiplyScalar(0.2 + 0.8 * jour), 0.8 * orage);
+      COULEURS.horizon.lerp(COULEURS.orage.setRGB(0.36, 0.4, 0.45).multiplyScalar(0.15 + 0.85 * jour), 0.75 * orage);
+    }
+    if (eclair > 0) {
+      COULEURS.zenith.lerp(COULEURS.eclair, 0.55 * eclair);
+      COULEURS.horizon.lerp(COULEURS.eclair, 0.7 * eclair);
+    }
     CIEL.zenith.copy(COULEURS.zenith);
     CIEL.horizon.copy(COULEURS.horizon);
     if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color.copy(COULEURS.horizon);
@@ -944,7 +1375,7 @@ export class Monde {
     if (hs > -0.03) {
       DIRECTION_SOLEIL.copy(SOLEIL_CIEL);
       // (Sous un ciel couvert, le soleil tape un peu moins fort.)
-      this.soleil.intensity = (2.6 * lisse(-0.03, 0.18, hs) + 0.5 * crepuscule) * (1 - 0.22 * VENT.couverture);
+      this.soleil.intensity = (2.6 * lisse(-0.03, 0.18, hs) + 0.5 * crepuscule) * (1 - 0.22 * VENT.couverture) * (1 - 0.85 * orage);
       this.soleil.color.copy(COULEURS.soleilCouchant).lerp(COULEURS.soleilJour, lisse(0.04, 0.4, hs));
     } else {
       DIRECTION_SOLEIL.copy(LUNE_CIEL);
@@ -952,17 +1383,20 @@ export class Monde {
       this.soleil.color.copy(COULEURS.lune);
     }
     AMBIANCE.couleurAstre.value.copy(this.soleil.color);
-    AMBIANCE.lumiere.value = 0.16 + 0.84 * jour;
+    AMBIANCE.lumiere.value = Math.min(1, (0.16 + 0.84 * jour) * (1 - 0.42 * orage) + 0.45 * eclair);
+    // (Sous l'orage, le ciel éclaire bien moins les objets ; un éclair les blanchit un instant.)
+    this.scene.environmentIntensity = INTENSITE_REFLETS * (1 - 0.55 * orage) + 0.5 * eclair;
     AMBIANCE.nuit.value = nuit;
     // La lumière du ciel baisse plus lentement que le soleil : le soir, la plage reste visible,
     // teintée de la couleur chaude du couchant.
     const ciel = lisse(-0.26, 0.12, hs);
     // (Le jour, le ciel lui-même éclaire les objets — voir `majReflets` — et cette lumière d'appoint se fait
     // plus discrète ; la nuit elle reste, pour qu'on y voie.)
-    this.hemi.intensity = 0.5 + 0.08 * ciel + 0.45 * crepuscule;
+    this.hemi.intensity = 0.5 + 0.08 * ciel + 0.45 * crepuscule + 1.3 * eclair;
     this.hemi.color.copy(COULEURS.cielNuit).lerp(COULEURS.cielJour, ciel).lerp(COULEURS.soleilCouchant, crepuscule * 0.35);
     this.hemi.groundColor.copy(COULEURS.solNuit).lerp(COULEURS.solJour, ciel);
     for (const lampe of this.lampes) lampe.intensity = 9 * nuit;
+    this.nuit = nuit;
     this.animerFumee();
   }
 
@@ -1534,6 +1968,57 @@ export class Monde {
   }
 
   /** Les ombres ne sont calculées qu'autour du joueur. */
+  /**
+   * Sème un petit objet répété (brin d'herbe, coquillage, moule…) en le rangeant par carrés de terrain : chaque carré
+   * n'est dessiné que s'il est devant la caméra et à moins de `portee` mètres. Un seul lot pour tout le monde
+   * obligeait à dessiner à chaque image des centaines de milliers de triangles invisibles, à l'autre bout de la mer.
+   */
+  private lotir(geo: THREE.BufferGeometry, materiau: THREE.Material, poses: { m: THREE.Matrix4; c: THREE.Color }[], portee: number, maille = 32): void {
+    const carres = new Map<string, { m: THREE.Matrix4; c: THREE.Color }[]>();
+    for (const p of poses) {
+      const cle = `${Math.floor(p.m.elements[12] / maille)},${Math.floor(p.m.elements[14] / maille)}`;
+      let carre = carres.get(cle);
+      if (!carre) carres.set(cle, (carre = []));
+      carre.push(p);
+    }
+    for (const carre of carres.values()) {
+      const lot = new THREE.InstancedMesh(geo, materiau, carre.length);
+      carre.forEach((p, i) => {
+        lot.setMatrixAt(i, p.m);
+        lot.setColorAt(i, p.c);
+      });
+      lot.receiveShadow = true;
+      lot.computeBoundingSphere();
+      const sphere = lot.boundingSphere!;
+      this.details.push({ objet: lot, x: sphere.center.x, z: sphere.center.z, rayon: sphere.radius, portee });
+      this.scene.add(lot);
+    }
+  }
+
+  /** Cache les petits détails trop loin de la caméra pour être vus (voir lotir). */
+  private majDetails(camera: THREE.Camera): void {
+    const cx = camera.position.x;
+    const cz = camera.position.z;
+    for (const d of this.details) {
+      const limite = d.portee * REGLAGES_DETAILS.portee + d.rayon;
+      const dx = d.x - cx;
+      const dz = d.z - cz;
+      d.objet.visible = dx * dx + dz * dz < limite * limite;
+    }
+  }
+
+  /** Options graphiques : la finesse des ombres du soleil (côté de la carte d'ombres), ou 0 pour ne pas en dessiner. */
+  reglerOmbres(taille: number): void {
+    this.soleil.castShadow = taille > 0;
+    if (taille > 0 && taille !== tailleOmbres) {
+      tailleOmbres = taille;
+      this.soleil.shadow.mapSize.set(taille, taille);
+      // (La carte actuelle est jetée : la prochaine image en refait une à la bonne taille.)
+      this.soleil.shadow.map?.dispose();
+      this.soleil.shadow.map = null;
+    }
+  }
+
   suivreOmbres(x: number, z: number): void {
     // La zone d'ombre avance par pas d'un point de la carte d'ombres (dans le repère du soleil) : sans cela,
     // le bord des ombres frémit à chaque pas du joueur.
@@ -1542,7 +2027,7 @@ export class Monde {
     if (_droiteOmbre.lengthSq() < 1e-6) _droiteOmbre.set(1, 0, 0);
     _droiteOmbre.normalize();
     _hautOmbre.copy(d).cross(_droiteOmbre);
-    const pas = (PORTEE_OMBRES * 2) / TAILLE_OMBRES;
+    const pas = (PORTEE_OMBRES * 2) / tailleOmbres;
     _centreOmbre.set(x, 0, z);
     const a = _centreOmbre.dot(_droiteOmbre);
     const b = _centreOmbre.dot(_hautOmbre);
@@ -1726,46 +2211,85 @@ export class Monde {
   }
 
   /** Un modèle de palmier : tronc courbe annelé, noix de coco et couronne de palmes. */
-  private modelePalmier(palme: THREE.BufferGeometry) {
+  private modelePalmier(palme: THREE.BufferGeometry, ecorce: boolean) {
     const h = this.hasard;
     const H = 5 + h() * 2.4;
     const penche = 0.5 + h() * 1.5;
+    // Un cocotier part de travers puis se redresse vers la lumière : la courbure est en bas, le haut file droit.
     const courbe = new THREE.QuadraticBezierCurve3(
-      new THREE.Vector3(0, -0.4, 0),
-      new THREE.Vector3(0, H * 0.55, 0),
+      new THREE.Vector3(-penche * 0.12, -1.0, 0),
+      new THREE.Vector3(penche * 0.78, H * 0.36, 0),
       new THREE.Vector3(penche, H, 0),
     );
-    const N = 16;
-    const R = 14;
+    // Le tronc est fait d'anneaux : chaque palme tombée a laissé une cicatrice qui en fait le tour. Un anneau tous
+    // les 30 cm environ, trois sections par anneau : renflé juste au-dessus de la cicatrice, il s'amincit jusqu'à
+    // la suivante, où il fait une petite marche.
+    const longueur = courbe.getLength();
+    const anneaux = Math.max(8, Math.round(longueur / 0.3));
+    const PAR_ANNEAU = 3;
+    const N = anneaux * PAR_ANNEAU;
+    const R = 16;
     const tube = new THREE.TubeGeometry(courbe, N, 1, R, false);
     const pos = tube.attributes.position;
     const couleurs = new Float32Array(pos.count * 3);
-    const clair = new THREE.Color(0x9a7245);
-    const fonce = new THREE.Color(0x7a5530);
+    // Avec la photo d'écorce, la couleur vient de l'image : le tronc ne porte plus qu'une nuance chaude, plus
+    // sombre vers le pied. Sans elle, on garde les bruns peints (un anneau clair, un anneau foncé).
+    const clair = ecorce ? new THREE.Color(1.12, 1.0, 0.86) : new THREE.Color(0x9a7245);
+    const fonce = ecorce ? new THREE.Color(1.04, 0.92, 0.78) : new THREE.Color(0x7a5530);
+    const uv = tube.attributes.uv;
     const centre = new THREE.Vector3();
     const v = new THREE.Vector3();
     for (let i = 0; i <= N; i++) {
-      courbe.getPointAt(i / N, centre);
-      // Le tronc s'affine vers le haut ; un anneau sur deux est plus large.
-      const rayon = (0.3 - 0.14 * (i / N)) * (i % 2 ? 1.14 : 1) * (i === 0 ? 1.5 : 1);
+      const s = i / N;
+      courbe.getPointAt(s, centre);
+      const anneau = Math.floor(i / PAR_ANNEAU);
+      const t = (i % PAR_ANNEAU) / PAR_ANNEAU;
+      // La silhouette : un pied évasé comme une patte d'éléphant, un fût élancé qui s'affine doucement, et un léger
+      // renflement tout en haut, sous la couronne.
+      const haut = Math.min(1, Math.max(0, (s - 0.9) / 0.1));
+      const fut = 0.2 - 0.065 * s + 0.16 * Math.exp(-Math.max(0, s * longueur - 0.6) / 0.4) + 0.03 * haut * haut * (3 - 2 * haut);
+      const bourrelet = 1 + 0.085 * Math.pow(1 - t, 1.4);
+      const rayon = fut * bourrelet;
       for (let j = 0; j <= R; j++) {
         const k = i * (R + 1) + j;
         v.fromBufferAttribute(pos, k).sub(centre).multiplyScalar(rayon).add(centre);
         pos.setXYZ(k, v.x, v.y, v.z);
-        const c = i % 2 ? clair : fonce;
-        couleurs.set([c.r, c.g, c.b], k * 3);
+        const c = anneau % 2 ? clair : fonce;
+        const pied = ecorce ? 0.74 + 0.26 * Math.min(1, Math.max(0, s * longueur - 0.6) / 0.9) : 1;
+        couleurs.set([c.r * pied, c.g * pied, c.b * pied], k * 3);
+        // L'écorce fait deux fois le tour du tronc, et l'image se répète une fois par anneau : sa strie sombre
+        // tombe donc pile sur la marche, à chaque cicatrice et nulle part ailleurs.
+        uv.setXY(k, (j / R) * 2, i / PAR_ANNEAU);
       }
     }
     tube.setAttribute('color', new THREE.BufferAttribute(couleurs, 3));
     tube.computeVertexNormals();
     const tronc = tube.toNonIndexed();
-    tronc.deleteAttribute('uv');
+    if (!ecorce) tronc.deleteAttribute('uv');
 
     const sommet = courbe.getPointAt(1);
     const pieces = [tronc];
     for (let i = 0; i < 4; i++) {
       const a = i * 1.7 + h();
-      pieces.push(boule(0x5c3d1e, 0.19, sommet.x + Math.cos(a) * 0.25, sommet.y - 0.25, sommet.z + Math.sin(a) * 0.25));
+      const x = sommet.x + Math.cos(a) * 0.25;
+      const y = sommet.y - 0.25;
+      const z = sommet.z + Math.sin(a) * 0.25;
+      if (!ecorce) {
+        pieces.push(boule(0x5c3d1e, 0.19, x, y, z));
+        continue;
+      }
+      // Les noix de coco : la même fibre, teintée en brun (ou en vert pour une noix pas encore mûre), un peu allongée.
+      const noix = new THREE.SphereGeometry(0.19, 14, 10).toNonIndexed();
+      noix.scale(1, 1.15, 1);
+      noix.translate(x, y, z);
+      const teinte = i === 2 ? [0.62, 0.88, 0.4] : [0.86, 0.58, 0.34];
+      const n = noix.attributes.position.count;
+      const c = new Float32Array(n * 3);
+      for (let k = 0; k < n; k++) c.set(teinte, k * 3);
+      noix.setAttribute('color', new THREE.BufferAttribute(c, 3));
+      const uvNoix = noix.attributes.uv;
+      for (let k = 0; k < n; k++) uvNoix.setXY(k, uvNoix.getX(k) * 0.9, uvNoix.getY(k) * 0.35);
+      pieces.push(noix);
     }
 
     const palmes: THREE.BufferGeometry[] = [];
@@ -1792,7 +2316,40 @@ export class Monde {
     // --- Palmiers ---
     const photoPalme = imageDecor('palme');
     const palme = this.geoPalme(!!photoPalme);
-    const modeles = [0, 1, 2, 3].map(() => this.modelePalmier(palme));
+    const photoEcorce = imageDecor('ecorce');
+    const modeles = [0, 1, 2, 3].map(() => this.modelePalmier(palme, !!photoEcorce));
+    if (photoEcorce) {
+      // L'image ne montre que les fibres ; on y ajoute la cicatrice, une seule par anneau : en haut de l'image
+      // l'ombre sous le bourrelet de l'anneau du dessus et son trait sombre irrégulier, en bas la lèvre claire de
+      // l'anneau qui commence. La jointure entre deux répétitions de l'image est donc la démarcation elle-même.
+      const toile = document.createElement('canvas');
+      toile.width = toile.height = 512;
+      const ctx = toile.getContext('2d')!;
+      ctx.drawImage(photoEcorce, 0, 0, 512, 512);
+      const ombre = ctx.createLinearGradient(0, 0, 0, 170);
+      ombre.addColorStop(0, 'rgba(38, 24, 12, 0.62)');
+      ombre.addColorStop(0.35, 'rgba(38, 24, 12, 0.28)');
+      ombre.addColorStop(1, 'rgba(38, 24, 12, 0)');
+      ctx.fillStyle = ombre;
+      ctx.fillRect(0, 0, 512, 170);
+      const g = generateur(91);
+      ctx.fillStyle = 'rgba(24, 14, 6, 0.9)';
+      for (let x = 0; x < 512; x += 3) ctx.fillRect(x, 0, 3, 7 + g() * 12 + 5 * Math.sin(x * 0.07));
+      const levre = ctx.createLinearGradient(0, 512, 0, 440);
+      levre.addColorStop(0, 'rgba(255, 238, 208, 0.42)');
+      levre.addColorStop(1, 'rgba(255, 238, 208, 0)');
+      ctx.fillStyle = levre;
+      ctx.fillRect(0, 440, 512, 72);
+      const carte = (couleur: boolean) => {
+        const texture = new THREE.CanvasTexture(toile);
+        if (couleur) texture.colorSpace = THREE.SRGBColorSpace;
+        texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+        texture.anisotropy = 8;
+        return texture;
+      };
+      // (La même image sert de relief : la cicatrice et les fibres accrochent la lumière.)
+      this.matTronc = new THREE.MeshStandardMaterial({ vertexColors: true, map: carte(true), bumpMap: carte(false), bumpScale: 2.5, roughness: 0.95 });
+    }
     const optionsPalmes: THREE.MeshStandardMaterialParameters = { vertexColors: true, side: THREE.DoubleSide };
     if (photoPalme) {
       const texture = new THREE.Texture(photoPalme);
@@ -1827,10 +2384,12 @@ export class Monde {
       if (Math.hypot(x - RESTAURANT.x, z - RESTAURANT.z) < 10) continue;
       if (Math.hypot(x - DEPART.x, z - DEPART.z) < 7) continue;
       if (Math.hypot(x - CHANTIER.x, z - CHANTIER.z) < 6) continue;
+      if (Math.hypot(x - EXPLORATION.x, z - EXPLORATION.z) < 6) continue;
+      if (Math.hypot(x - AQUARIUM.x, z - AQUARIUM.z) < 9 || Math.hypot(x - PHARE.x, z - PHARE.z) < 6 || Math.hypot(x - PANNEAU_PROJETS.x, z - PANNEAU_PROJETS.z) < 3) continue;
       if (Math.abs(x - PONTON.x) < 4 && z > 40) continue;
       const modele = modeles[poses % modeles.length];
       const palmier = new THREE.Group();
-      const tronc = new THREE.Mesh(modele.tronc, MAT_PEINT);
+      const tronc = new THREE.Mesh(modele.tronc, this.matTronc);
       tronc.castShadow = true;
       const couronne = new THREE.Mesh(modele.palmes, matPalmes);
       couronne.position.copy(modele.sommet);
@@ -1841,6 +2400,10 @@ export class Monde {
       palmier.scale.setScalar(0.85 + h() * 0.45);
       OBSTACLES.push({ x, z, rayon: 0.4 * palmier.scale.x, haut: Infinity });
       this.scene.add(palmier);
+      if (lobe === 0) {
+        palmier.updateMatrixWorld(true);
+        this.cocotiers.push(modele.sommet.clone().applyMatrix4(palmier.matrixWorld));
+      }
       poses++;
     }
 
@@ -1883,11 +2446,7 @@ export class Monde {
     // Normales vers le haut : l'herbe prend la même lumière que le sol.
     geoHerbe.setAttribute('normal', new THREE.Float32BufferAttribute(brins.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
     const NB_HERBE = 68000;
-    const herbe = new THREE.InstancedMesh(
-      geoHerbe,
-      grefferHerbe(new THREE.MeshStandardMaterial({ color: 0xffffff, side: THREE.DoubleSide, vertexColors: true })),
-      NB_HERBE,
-    );
+    const touffes: { m: THREE.Matrix4; c: THREE.Color }[] = [];
     const matrice = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const couleur = new THREE.Color();
@@ -1902,20 +2461,78 @@ export class Monde {
       const taille = (0.6 + h() * 0.8) * (d > 30 ? 0.6 : 1);
       q.setFromEuler(new THREE.Euler(0, h() * 6.3, 0));
       matrice.compose(new THREE.Vector3(x, hauteurTerrain(x, z) - 0.03, z), q, new THREE.Vector3(taille, taille, taille));
-      herbe.setMatrixAt(i, matrice);
-      herbe.setColorAt(i, couleur.setHSL(0.24 + h() * 0.09, 0.5 + h() * 0.25, 0.36 + h() * 0.2));
+      touffes.push({ m: matrice.clone(), c: couleur.setHSL(0.24 + h() * 0.09, 0.5 + h() * 0.25, 0.36 + h() * 0.2).clone() });
     }
-    herbe.receiveShadow = true;
-    this.scene.add(herbe);
+    this.lotir(geoHerbe, grefferHerbe(new THREE.MeshStandardMaterial({ color: 0xffffff, side: THREE.DoubleSide, vertexColors: true })), touffes, 150, 24);
 
     // --- Fleurs ---
-    const geoFleur = fusionner([
-      cylindre(0x3f8f3a, 0.012, 0.34, 0, 0.17, 0),
-      boule(0xffffff, 0.07, 0, 0.36, 0, 1, 0.6, 1),
-      boule(0xffd60a, 0.035, 0, 0.39, 0),
-    ]);
+    // De vraies petites fleurs : une tige fine un peu courbée, deux feuilles, et une corolle de pétales autour
+    // d'un cœur jaune. Trois espèces : une marguerite aux pétales fins, une fleur à cinq pétales ronds, et une
+    // clochette dont les pétales se referment en coupe. La couleur de chaque fleur ne teinte que ses pétales.
+    const vertTige = 0x3f8f3a;
+    /** Un pétale (ou une feuille) : une amande plate, la base à l'origine, la pointe vers +x, légèrement creusée. */
+    const amande = (longueur: number, largeur: number, couleur: number, pointe = 0.6) => {
+      const forme = new THREE.Shape();
+      forme.moveTo(0, 0);
+      forme.bezierCurveTo(longueur * 0.25, largeur, longueur * pointe, largeur, longueur, 0);
+      forme.bezierCurveTo(longueur * pointe, -largeur, longueur * 0.25, -largeur, 0, 0);
+      const geo = new THREE.ShapeGeometry(forme, 9);
+      geo.rotateX(-Math.PI / 2);
+      const pos = geo.attributes.position;
+      // (Le pétale se relève vers sa pointe et ses bords : il n'est pas plat comme une feuille de papier.)
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i) / longueur;
+        const z = pos.getZ(i) / largeur;
+        pos.setY(i, longueur * 0.22 * x * x + largeur * 0.35 * z * z);
+      }
+      geo.computeVertexNormals();
+      return teinter(geo, couleur);
+    };
+    /** Place une pièce : d'abord inclinée vers le haut (`leve`), puis tournée autour de la tige, puis posée. */
+    const poserPiece = (geo: THREE.BufferGeometry, tour: number, leve: number, x: number, y: number, z: number) => {
+      geo.rotateZ(leve);
+      geo.rotateY(tour);
+      geo.translate(x, y, z);
+      return geo;
+    };
+    const HAUT_FLEUR = 0.34;
+    /** La tige (en deux tronçons, avec un petit coude), ses deux feuilles, et le cœur de la fleur. */
+    const verdure = (coeur: number, rayonCoeur: number, penche: number) => {
+      // (Une seule tige, fine et souple, qui se courbe jusqu'à la fleur.)
+      const courbe = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, -0.02, 0), new THREE.Vector3(-penche * 1.5, HAUT_FLEUR * 0.55, 0), new THREE.Vector3(penche, HAUT_FLEUR, 0));
+      const pieces = [
+        teinter(new THREE.TubeGeometry(courbe, 7, 0.0055, 5, false), vertTige),
+        poserPiece(amande(0.12, 0.022, 0x4c9e3f, 0.5), 0.6, 0.8, -penche * 0.3, 0.06, 0),
+        poserPiece(amande(0.1, 0.02, 0x3d8a35, 0.5), 3.5, 0.95, -penche * 0.5, 0.12, 0),
+      ];
+      if (rayonCoeur > 0) pieces.push(piece(new THREE.SphereGeometry(1, 8, 5), coeur, penche, HAUT_FLEUR + 0.004, 0, 0, 0, 0, rayonCoeur, rayonCoeur * 0.6, rayonCoeur));
+      return fusionner(pieces);
+    };
+    /** La corolle : `nombre` pétales autour du haut de la tige, relevés de `leve` radians (1,2 = presque fermés). */
+    const corolle = (nombre: number, longueur: number, largeur: number, leve: number, penche: number, decale = 0) => {
+      const petales: THREE.BufferGeometry[] = [];
+      for (let k = 0; k < nombre; k++) {
+        // (Un pétale sur deux est un peu plus court et plus relevé : la corolle n'est pas une roue dentée.)
+        const court = k % 2 ? 0.88 : 1;
+        const g = amande(longueur * court, largeur, 0xffffff);
+        petales.push(poserPiece(g, (k / nombre) * Math.PI * 2 + decale, leve + (k % 2 ? 0.12 : 0), penche, HAUT_FLEUR, 0));
+      }
+      return fusionner(petales);
+    };
+    const especesFleurs = [
+      // La marguerite : douze pétales fins, grand cœur jaune.
+      { vert: verdure(0xffc21a, 0.027, 0.02), petales: fusionner([corolle(13, 0.105, 0.016, 0.18, 0.02)]) },
+      // Cinq pétales ronds qui se chevauchent, petit cœur orangé.
+      { vert: verdure(0xf59b1c, 0.02, 0.03), petales: fusionner([corolle(5, 0.092, 0.045, 0.38, 0.03)]) },
+      // La clochette : six pétales dressés en coupe (deux rangs décalés), sans cœur visible.
+      { vert: verdure(0xffd60a, 0.012, 0.012), petales: fusionner([corolle(3, 0.1, 0.042, 1.1, 0.012), corolle(3, 0.09, 0.042, 0.9, 0.012, Math.PI / 3)]) },
+    ];
     const teintes = [0xffffff, 0xff8fab, 0xffd166, 0xc77dff, 0xff6b6b];
-    const fleurs = new THREE.InstancedMesh(geoFleur, MAT_PEINT, 240);
+    const blancFleur = new THREE.Color(0xffffff);
+    const tiges: { m: THREE.Matrix4; c: THREE.Color }[][] = especesFleurs.map(() => []);
+    const corolles: { m: THREE.Matrix4; c: THREE.Color }[][] = especesFleurs.map(() => []);
+    // (L'orientation de chaque fleur vient d'un hasard à part : le reste du décor ne bouge pas.)
+    const hFleur = generateur(8123);
     for (let i = 0; i < 240; i++) {
       const lobe = i >= 185 ? 2 : i >= 140 ? 1 : 0;
       const lobe2 = lobe > 0;
@@ -1925,70 +2542,153 @@ export class Monde {
       const { x, z } = pointIle(lobe, angle, d);
       // (Pas de fleur qui traverse le plancher de la maison : celles-là restent sous terre.)
       const taille = lobe === 2 && !libreSurLOuest(x, z, 0.5) ? 0.001 : 0.9 + h() * 0.8;
-      matrice.compose(new THREE.Vector3(x, hauteurTerrain(x, z), z), q.identity(), new THREE.Vector3(taille, taille, taille));
-      fleurs.setMatrixAt(i, matrice);
-      fleurs.setColorAt(i, couleur.set(teintes[Math.floor(h() * teintes.length)]));
+      // Chacune penche un peu de son côté.
+      q.setFromEuler(new THREE.Euler((hFleur() - 0.5) * 0.3, hFleur() * Math.PI * 2, (hFleur() - 0.5) * 0.3));
+      matrice.compose(new THREE.Vector3(x, hauteurTerrain(x, z), z), q, new THREE.Vector3(taille, taille, taille));
+      const teinte = couleur.set(teintes[Math.floor(h() * teintes.length)]).clone();
+      const espece = Math.floor(hFleur() * especesFleurs.length);
+      tiges[espece].push({ m: matrice.clone(), c: blancFleur });
+      corolles[espece].push({ m: matrice.clone(), c: teinte });
     }
-    this.scene.add(fleurs);
+    // (Un matériau tout simple pour les pétales : celui du décor verrait du bois dans les jaunes et les orangés.)
+    const matPetales = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.7 });
+    especesFleurs.forEach((espece, k) => {
+      this.lotir(espece.vert, MAT_PEINT_DOUBLE, tiges[k], 120, 64);
+      this.lotir(espece.petales, matPetales, corolles[k], 120, 64);
+    });
 
     // --- Buissons ---
-    // Feuillage : une boule lisse et bosselée, comme une touffe de feuilles.
-    const bouleBrute = new THREE.IcosahedronGeometry(1, 4);
-    bouleBrute.deleteAttribute('uv');
-    bouleBrute.deleteAttribute('normal');
-    const feuillage = mergeVertices(bouleBrute);
-    {
-      const pos = feuillage.attributes.position;
-      const v = new THREE.Vector3();
-      for (let i = 0; i < pos.count; i++) {
-        v.fromBufferAttribute(pos, i);
-        // De grosses bosses (les branches), puis de petites (les touffes de feuilles) : le contour n'est plus une boule lisse.
-        v.multiplyScalar(
-          1 +
-            0.14 * Math.sin(v.x * 7 + v.y * 5) * Math.cos(v.z * 6 + v.y * 4) +
-            0.07 * Math.sin(v.x * 15 + v.z * 13) +
-            0.045 * Math.sin(v.x * 31 + v.y * 27) * Math.sin(v.z * 29 + v.x * 11),
-        );
-        pos.setXYZ(i, v.x, v.y, v.z);
-      }
-      feuillage.computeVertexNormals();
-    }
-    // Avec la photo de feuillage, la couleur vient de l'image : les pièces ne portent plus qu'une nuance
-    // (plus claire ou plus sombre). Sans elle, on garde les verts peints.
+    // Un buisson n'est pas une boule : c'est un tas de touffes de tailles inégales, serrées les unes contre les
+    // autres, plus larges que hautes, avec des creux d'ombre entre elles et des rameaux qui dépassent de partout.
+    // Trois modèles différents, tirés d'un hasard à part (le reste du décor ne bouge pas).
     const photoFeuillage = imageDecor('feuillage');
-    const verts = photoFeuillage ? [0xe9f2df, 0xffffff, 0xcfdcc6, 0xf6ffe4] : [0x3d9440, 0x4aa648, 0x358a3a, 0x57b34f];
-    const buisson = fusionner([
-      piece(feuillage, verts[0], 0, 0.45, 0, 0, 0, 0, 0.8, 0.6, 0.8),
-      piece(feuillage, verts[1], 0.55, 0.35, 0.2, 0, 1, 0, 0.55, 0.45, 0.55),
-      piece(feuillage, verts[2], -0.5, 0.3, -0.25, 0, 2, 0, 0.5, 0.42, 0.5),
-      piece(feuillage, verts[3], 0.1, 0.75, -0.1, 0, 3, 0, 0.45, 0.4, 0.45),
-    ]);
+    const touffeFine = mergeVertices(new THREE.IcosahedronGeometry(1, 3).deleteAttribute('uv').deleteAttribute('normal'));
+    const touffeSimple = mergeVertices(new THREE.IcosahedronGeometry(1, 2).deleteAttribute('uv').deleteAttribute('normal'));
+    const modelesBuissons = [0, 1, 2].map((numero) => {
+      const g = generateur(3301 + numero * 17);
+      // Les touffes : une ou deux grosses au milieu, des moyennes autour, des petites sur le dessus et les bords.
+      const touffes: { x: number; y: number; z: number; r: number; ry: number }[] = [];
+      const coeur = 0.52 + g() * 0.12;
+      touffes.push({ x: 0, y: coeur * 0.72, z: 0, r: coeur, ry: 0.78 + g() * 0.15 });
+      const nombre = 9 + Math.floor(g() * 4);
+      for (let k = 1; k < nombre; k++) {
+        const angle = k * 2.4 + g() * 0.9;
+        const loin = 0.3 + g() * 0.55;
+        const r = 0.2 + g() * 0.24 * (1.25 - loin);
+        // (Plus une touffe est loin du centre, plus elle est basse : le buisson s'étale au lieu de monter.)
+        const y = r * 0.7 + (1 - loin) * (0.25 + g() * 0.55);
+        touffes.push({ x: Math.cos(angle) * loin, y, z: Math.sin(angle) * loin, r, ry: 0.7 + g() * 0.35 });
+      }
+      const pieces: THREE.BufferGeometry[] = [];
+      const v = new THREE.Vector3();
+      touffes.forEach((t, k) => {
+        const geo = (t.r > 0.34 ? touffeFine : touffeSimple).clone();
+        const pos = geo.attributes.position;
+        const d1 = g() * 6;
+        const d2 = g() * 6;
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i);
+          // De grosses bosses (les branches) puis de petites (les bouquets de feuilles), différentes sur chaque touffe.
+          v.multiplyScalar(
+            1 +
+              0.2 * Math.sin(v.x * 4.3 + v.y * 3.1 + d1) * Math.cos(v.z * 3.7 + v.y * 2.3 + d2) +
+              0.1 * Math.sin(v.x * 9 + v.z * 8 + d2) * Math.cos(v.y * 10 + d1) +
+              0.06 * Math.sin(v.x * 21 + v.y * 17 + d1) * Math.sin(v.z * 19 + v.x * 7),
+          );
+          pos.setXYZ(i, v.x * t.r + t.x, Math.max(-0.02, v.y * t.r * t.ry + t.y), v.z * t.r + t.z);
+        }
+        geo.computeVertexNormals();
+        const plat = geo.toNonIndexed();
+        // La couleur : sombre dans les creux (là où une touffe s'enfonce dans sa voisine) et vers le pied, claire
+        // sur le dessus en pleine lumière ; chaque touffe a aussi sa nuance, plus jeune ou plus vieille.
+        const nuance = photoFeuillage ? new THREE.Color().setHSL(0.22 + g() * 0.06, 0.25, 0.8 + g() * 0.2) : new THREE.Color().setHSL(0.31 + g() * 0.05, 0.45 + g() * 0.15, 0.3 + g() * 0.1);
+        const pp = plat.attributes.position;
+        const teintes = new Float32Array(pp.count * 3);
+        for (let i = 0; i < pp.count; i++) {
+          v.fromBufferAttribute(pp, i);
+          let enfoui = 1;
+          touffes.forEach((autre, j) => {
+            if (j === k) return;
+            const d = Math.hypot(v.x - autre.x, (v.y - autre.y) / autre.ry, v.z - autre.z) / autre.r;
+            enfoui = Math.min(enfoui, d);
+          });
+          const creux = 0.68 + 0.32 * Math.min(1, Math.max(0, (enfoui - 0.75) / 0.5));
+          const lumiere = (0.74 + 0.5 * Math.min(1, Math.max(0, v.y / 1.0))) * creux;
+          teintes.set([nuance.r * lumiere, nuance.g * lumiere, nuance.b * lumiere], i * 3);
+        }
+        plat.setAttribute('color', new THREE.BufferAttribute(teintes, 3));
+        pieces.push(plat);
+      });
+      const feuillu = fusionner(pieces);
+      {
+        // La photo est plaquée face par face, selon le côté vers lequel chaque triangle est tourné
+        // (dessus, devant ou côté) : les feuilles ne sont étirées nulle part.
+        const pos = feuillu.attributes.position;
+        const uvs = new Float32Array(pos.count * 2);
+        const a = new THREE.Vector3();
+        const b = new THREE.Vector3();
+        const c = new THREE.Vector3();
+        const n = new THREE.Vector3();
+        for (let i = 0; i < pos.count; i += 3) {
+          a.fromBufferAttribute(pos, i);
+          b.fromBufferAttribute(pos, i + 1);
+          c.fromBufferAttribute(pos, i + 2);
+          n.copy(b).sub(a).cross(c.clone().sub(a));
+          const axe = Math.abs(n.y) > Math.abs(n.x) && Math.abs(n.y) > Math.abs(n.z) ? 1 : Math.abs(n.x) > Math.abs(n.z) ? 0 : 2;
+          [a, b, c].forEach((q, k) => {
+            uvs[(i + k) * 2] = (axe === 0 ? q.z : q.x) * 0.85;
+            uvs[(i + k) * 2 + 1] = (axe === 1 ? q.z : q.y) * 0.85;
+          });
+        }
+        feuillu.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      }
+      // Les rameaux : de petits bouquets de feuilles plantés à la surface des touffes, qui pointent vers
+      // l'extérieur et vers le haut. Ce sont eux qui déchirent le contour, comme sur un vrai buisson.
+      const positions: number[] = [];
+      const normales: number[] = [];
+      const uvRameaux: number[] = [];
+      const teintesRameaux: number[] = [];
+      const dehors = new THREE.Vector3();
+      const cote = new THREE.Vector3();
+      const pied = new THREE.Vector3();
+      const HAUT = new THREE.Vector3(0, 1, 0);
+      for (let k = 0; k < 130; k++) {
+        const t = touffes[Math.floor(g() * touffes.length)];
+        // Un point de la moitié haute de la touffe, puis sa direction vers l'extérieur.
+        const angle = g() * Math.PI * 2;
+        const elevation = -0.15 + g() * 1.2;
+        dehors.set(Math.cos(angle) * Math.cos(elevation), Math.sin(elevation), Math.sin(angle) * Math.cos(elevation));
+        pied.set(t.x + dehors.x * t.r * 0.9, t.y + dehors.y * t.r * t.ry * 0.9, t.z + dehors.z * t.r * 0.9);
+        // (On ne garde que ceux qui sortent vraiment du buisson, pas ceux qui seraient noyés dans une autre touffe.)
+        const noye = touffes.some((autre) => autre !== t && Math.hypot(pied.x - autre.x, (pied.y - autre.y) / autre.ry, pied.z - autre.z) < autre.r * 0.8);
+        if (noye || pied.y < 0.08) continue;
+        dehors.lerp(HAUT, 0.35).normalize();
+        const taille = 0.17 + g() * 0.15;
+        const clair = 1.0 + g() * 0.3;
+        const tour = g() * Math.PI;
+        // Deux plans croisés : le rameau se voit de tous les côtés.
+        for (const quart of [0, Math.PI / 2]) {
+          cote.set(Math.cos(tour + quart), 0, Math.sin(tour + quart)).cross(dehors).normalize().multiplyScalar(taille * 0.5);
+          const coins: [number, number][] = [[-1, 0], [1, 0], [1, 1], [-1, 0], [1, 1], [-1, 1]];
+          for (const [u, w] of coins) {
+            positions.push(pied.x + cote.x * u + dehors.x * taille * w, pied.y + cote.y * u + dehors.y * taille * w, pied.z + cote.z * u + dehors.z * taille * w);
+            // (Éclairé comme la touffe qui le porte, et non comme une carte plate : pas de face noire à contre-jour.)
+            normales.push(dehors.x, dehors.y, dehors.z);
+            uvRameaux.push((u + 1) / 2, w);
+            const ombre = clair * (0.78 + 0.22 * w);
+            teintesRameaux.push(ombre, ombre, ombre);
+          }
+        }
+      }
+      const rameaux = new THREE.BufferGeometry();
+      rameaux.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      rameaux.setAttribute('normal', new THREE.Float32BufferAttribute(normales, 3));
+      rameaux.setAttribute('uv', new THREE.Float32BufferAttribute(uvRameaux, 2));
+      rameaux.setAttribute('color', new THREE.Float32BufferAttribute(teintesRameaux, 3));
+      return { feuillu, rameaux };
+    });
     let matBuisson: THREE.Material = MAT_PEINT;
     if (photoFeuillage) {
-      // La photo est plaquée face par face, selon le côté vers lequel chaque triangle est tourné
-      // (dessus, devant ou côté) : les feuilles ne sont étirées nulle part.
-      const pos = buisson.attributes.position;
-      const teintes = buisson.attributes.color;
-      const uvs = new Float32Array(pos.count * 2);
-      const a = new THREE.Vector3();
-      const b = new THREE.Vector3();
-      const c = new THREE.Vector3();
-      const n = new THREE.Vector3();
-      for (let i = 0; i < pos.count; i += 3) {
-        a.fromBufferAttribute(pos, i);
-        b.fromBufferAttribute(pos, i + 1);
-        c.fromBufferAttribute(pos, i + 2);
-        n.copy(b).sub(a).cross(c.clone().sub(a));
-        const axe = Math.abs(n.y) > Math.abs(n.x) && Math.abs(n.y) > Math.abs(n.z) ? 1 : Math.abs(n.x) > Math.abs(n.z) ? 0 : 2;
-        [a, b, c].forEach((p, k) => {
-          uvs[(i + k) * 2] = (axe === 0 ? p.z : p.x) * 0.85;
-          uvs[(i + k) * 2 + 1] = (axe === 1 ? p.z : p.y) * 0.85;
-          // Le dessous et le cœur du buisson sont à l'ombre, le dessus en pleine lumière.
-          const ombre = 0.55 + 0.6 * Math.min(1, Math.max(0, p.y / 0.9));
-          teintes.setXYZ(i + k, teintes.getX(i + k) * ombre, teintes.getY(i + k) * ombre, teintes.getZ(i + k) * ombre);
-        });
-      }
-      buisson.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
       const texture = new THREE.Texture(photoFeuillage);
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
@@ -1996,6 +2696,44 @@ export class Monde {
       texture.needsUpdate = true;
       matBuisson = new THREE.MeshStandardMaterial({ map: texture, vertexColors: true });
     }
+    // Le rameau : un bouquet de quelques feuilles ovales. Avec la photo de feuillage, les feuilles sont découpées
+    // dans la photo elle-même : elles ont exactement la matière et les verts du reste du buisson.
+    const toileRameau = document.createElement('canvas');
+    toileRameau.width = toileRameau.height = 128;
+    {
+      const ctx = toileRameau.getContext('2d')!;
+      const feuilles: [number, number, number][] = [[-1.05, 62, 26], [1.05, 64, 26], [-0.5, 88, 30], [0.52, 90, 30], [0, 108, 32]];
+      const tracer = (angle: number, longueur: number, largeur: number) => {
+        ctx.save();
+        ctx.translate(64, 124);
+        ctx.rotate(angle);
+        ctx.beginPath();
+        ctx.moveTo(0, -6);
+        ctx.bezierCurveTo(largeur, -longueur * 0.25, largeur * 0.9, -longueur * 0.8, 0, -longueur);
+        ctx.bezierCurveTo(-largeur * 0.9, -longueur * 0.8, -largeur, -longueur * 0.25, 0, -6);
+        ctx.restore();
+      };
+      feuilles.forEach(([angle, longueur, largeur], k) => {
+        ctx.save();
+        tracer(angle, longueur, largeur);
+        if (photoFeuillage) {
+          ctx.clip();
+          // (Un morceau différent de la photo pour chaque feuille.)
+          ctx.drawImage(photoFeuillage, 40 + k * 70, 60 + k * 55, 150, 150, 0, 0, 128, 128);
+          // Les feuilles du dessous sont un peu dans l'ombre de celles du dessus.
+          ctx.fillStyle = `rgba(10, 40, 10, ${0.16 - k * 0.04})`;
+          ctx.fillRect(0, 0, 128, 128);
+        } else {
+          ctx.fillStyle = ['#3d8a2c', '#46962f', '#4fa234', '#5aad3a', '#6fbf44'][k];
+          ctx.fill();
+        }
+        ctx.restore();
+      });
+    }
+    const textureRameau = new THREE.CanvasTexture(toileRameau);
+    textureRameau.colorSpace = THREE.SRGBColorSpace;
+    textureRameau.anisotropy = 4;
+    const matRameaux = new THREE.MeshStandardMaterial({ map: textureRameau, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.8 });
     for (let i = 0; i < 31; i++) {
       const lobe = i >= 22 ? 2 : i >= 16 ? 1 : 0;
       const lobe2 = lobe > 0;
@@ -2003,18 +2741,24 @@ export class Monde {
       const angle = h() * Math.PI * 2;
       const d = lobe2 ? 17 + h() * 16 : 6 + h() * 27;
       const lieu = pointIle(lobe, angle, d);
-      if (lobe === 2 && !libreSurLOuest(lieu.x, lieu.z, 2.5)) {
+      // Pas de buisson à moins de huit ou neuf mètres des murs de la maison : quand on est à l'intérieur, la caméra
+      // recule jusque-là, et se retrouvait au beau milieu d'un buisson (on voyait la pièce à travers son feuillage).
+      const tropPresDeLaMaison = Math.abs(lieu.x - MAISON.x) < MAISON.avant + 9 && Math.abs(lieu.z - MAISON.z) < MAISON.demiLargeur + 9;
+      if (lobe === 2 && (tropPresDeLaMaison || !libreSurLOuest(lieu.x, lieu.z, 2.5))) {
         h();
         h();
         continue;
       }
-      const m = new THREE.Mesh(buisson, matBuisson);
+      const modele = modelesBuissons[i % modelesBuissons.length];
+      const m = new THREE.Mesh(modele.feuillu, matBuisson);
       m.receiveShadow = true;
+      m.add(new THREE.Mesh(modele.rameaux, matRameaux));
       m.position.set(lieu.x, 0, lieu.z);
       m.position.y = hauteurTerrain(m.position.x, m.position.z) - 0.05;
       m.rotation.y = h() * 6;
       m.scale.setScalar(0.8 + h() * 1.1);
       OBSTACLES.push({ x: m.position.x, z: m.position.z, rayon: 0.75 * m.scale.x, haut: m.position.y + 0.9 * m.scale.x });
+      this.buissons.push(new THREE.Vector3(m.position.x, m.position.y + 0.8 * m.scale.x, m.position.z));
       m.castShadow = true;
       this.scene.add(m);
     }
@@ -2074,11 +2818,16 @@ export class Monde {
       if (Math.hypot(x - TAILLEUR.x, z - TAILLEUR.z) < 8) continue;
       if (Math.hypot(x - RESTAURANT.x, z - RESTAURANT.z) < 10) continue;
       if (Math.hypot(x - DEPART.x, z - DEPART.z) < 14) continue;
+      if (Math.hypot(x - EXPLORATION.x, z - EXPLORATION.z) < 6) continue;
+      if (Math.hypot(x - AQUARIUM.x, z - AQUARIUM.z) < 9 || Math.hypot(x - PHARE.x, z - PHARE.z) < 6 || Math.hypot(x - PANNEAU_PROJETS.x, z - PANNEAU_PROJETS.z) < 3) continue;
       const r = new THREE.Mesh(modeles[poses % 3], MAT_PEINT);
       const taille = 0.4 + h() * 1.2;
       r.scale.set(taille * (1 + h() * 0.4), taille, taille * (1 + h() * 0.4));
       r.position.set(x, hauteurTerrain(x, z) + taille * 0.15, z);
-      if (taille > 1.15) this.perchoirs.push(new THREE.Vector3(x, r.position.y + taille * 0.47, z));
+      if (taille > 1.15) {
+        this.perchoirs.push(new THREE.Vector3(x, r.position.y + taille * 0.47, z));
+        this.rochersPerches.push(r);
+      }
       OBSTACLES.push({ x, z, rayon: (r.scale.x + r.scale.z) * 0.46, haut: hauteurTerrain(x, z) + taille * 0.62 });
       r.rotation.y = h() * 6;
       r.castShadow = true;
@@ -2132,8 +2881,19 @@ export class Monde {
 
   /** Le toit de la maison du joueur et ses murs : on les efface quand il est à l'intérieur, pour voir la pièce. */
   private toitMaison: THREE.Object3D | null = null;
+  /** Les quatre côtés de la maison du joueur (voir creerMaison et majMaison). */
+  private mursMaison: Partial<Record<CoteMaison, THREE.Mesh>> = {};
+  /** Le hamac (sa toile) : il se balance au vent, autour de la ligne qui joint ses attaches. */
+  private penduleHamac: THREE.Object3D | null = null;
+  private phaseHamac = 0;
+  /** Quelqu'un fait la sieste dedans : il se balance à peine. */
+  hamacOccupe = false;
   private matMursMaison: THREE.MeshStandardMaterial | null = null;
   private dansMaison = false;
+  /** Le joueur est-il sous le toit de sa maison ? (Il n'y pleut pas.) */
+  get aLAbri(): boolean {
+    return this.dansMaison;
+  }
 
   /**
    * La maison du joueur : une cabane sur pilotis, vide pour l'instant (une seule pièce, un perron couvert).
@@ -2179,51 +2939,65 @@ export class Monde {
       p.push(boite(boisSombre, 0.07, 0.07, MAISON.avant - M.avant - 0.3, lx * 1.02, 0.95, (MAISON.avant + M.avant) / 2 - 0.1));
     }
     for (const s of [-1, 1]) {
-      p.push(boite(boisSombre, 0.1, 2.15, 0.2, s * (M.porte + 0.05), 1.075, M.avant));
-      p.push(boite(0x2a9d8f, 0.07, 1.04, 0.62, s * (M.demiLargeur + 0.04), 1.5, MILIEU_MAISON - 1.15));
-      p.push(boite(0x2a9d8f, 0.07, 1.04, 0.62, s * (M.demiLargeur + 0.04), 1.5, MILIEU_MAISON + 1.15));
-      p.push(boite(boisSombre, 0.2, 0.07, 1.75, s * M.demiLargeur, 0.98, MILIEU_MAISON));
-      p.push(boite(0x2a9d8f, 0.62, 1.04, 0.07, s * 3.6, 1.5, M.avant + 0.04));
+      p.push(boite(boisSombre, 0.1, 2.15, 0.2 + EPAISSEUR_MURS, s * (M.porte + 0.05), 1.075, M.avant + EPAISSEUR_MURS / 2));
+      p.push(boite(0x2a9d8f, 0.07, 1.04, 0.62, s * (M.demiLargeur + EPAISSEUR_MURS + 0.04), 1.5, MILIEU_MAISON - 1.15));
+      p.push(boite(0x2a9d8f, 0.07, 1.04, 0.62, s * (M.demiLargeur + EPAISSEUR_MURS + 0.04), 1.5, MILIEU_MAISON + 1.15));
+      p.push(boite(boisSombre, 0.2 + EPAISSEUR_MURS, 0.07, 1.75, s * (M.demiLargeur + EPAISSEUR_MURS / 2), 0.98, MILIEU_MAISON));
+      p.push(boite(0x2a9d8f, 0.62, 1.04, 0.07, s * 3.6, 1.5, M.avant + EPAISSEUR_MURS + 0.04));
     }
-    p.push(boite(boisSombre, M.porte * 2 + 0.3, 0.12, 0.2, 0, 2.2, M.avant));
+    p.push(boite(boisSombre, M.porte * 2 + 0.3, 0.12, 0.2 + EPAISSEUR_MURS, 0, 2.2, M.avant + EPAISSEUR_MURS / 2));
     // Une lanterne au-dessus de la porte, et un paillasson.
-    p.push(boule(0xffe08a, 0.1, 0, 2.42, M.avant + 0.22), boite(0x33271c, 0.06, 0.06, 0.24, 0, 2.5, M.avant + 0.12));
+    p.push(boule(0xffe08a, 0.1, 0, 2.42, M.avant + EPAISSEUR_MURS + 0.22), boite(0x33271c, 0.06, 0.06, 0.24, 0, 2.5, M.avant + EPAISSEUR_MURS + 0.12));
     p.push(boite(0xb5651d, 1.2, 0.03, 0.7, 0, 0.015, M.avant + 0.55));
     groupe.add(assembler(p));
 
-    // Les murs : de simples parois tournées vers l'extérieur (voir majMaison pour la raison).
-    const murs: THREE.BufferGeometry[] = [];
+    // Les murs : de vrais murs épais (12 cm), pleins, qui ne laissent rien voir au travers. Leur face intérieure
+    // est à l'aplomb de la pièce (les étagères et les trophées s'y adossent) ; l'épaisseur est prise vers
+    // l'extérieur. Chaque côté est un maillage à part : quand on est dans la maison, on cache celui qui se trouve
+    // entre la caméra et le joueur (voir majMaison).
+    const E = EPAISSEUR_MURS;
     const creme = [0xf3ead2, 0xeee3c6, 0xf7efdb];
     let numero = 0;
-    const mur = (x1: number, z1: number, x2: number, z2: number, y0 = 0, y1 = M.hauteur) => {
-      const cx = (x1 + x2) / 2;
-      const cz = (z1 + z2) / 2;
-      // La normale d'un plan regarde vers +z ; on la tourne vers l'extérieur de la pièce.
+    const L = M.demiLargeur;
+    const cotes: Record<CoteMaison, THREE.BufferGeometry[]> = { arriere: [], gauche: [], droite: [], facade: [] };
+    /** Un pan de mur, du point (x1, z1) au point (x2, z2) le long de sa face intérieure, épaissi vers l'extérieur. */
+    const mur = (cote: CoteMaison, x1: number, z1: number, x2: number, z2: number, y0 = 0, y1 = M.hauteur) => {
+      const longueur = Math.hypot(x2 - x1, z2 - z1);
+      // La normale vers l'extérieur de la pièce.
       let nx = z2 - z1;
       let nz = -(x2 - x1);
-      if (nx * cx + nz * cz < 0) {
+      const cx = (x1 + x2) / 2;
+      const cz = (z1 + z2) / 2;
+      if (nx * cx + nz * (cz - MILIEU_MAISON) < 0) {
         nx = -nx;
         nz = -nz;
       }
-      murs.push(piece(new THREE.PlaneGeometry(Math.hypot(x2 - x1, z2 - z1), y1 - y0), creme[numero++ % 3], cx, (y0 + y1) / 2, cz, 0, Math.atan2(nx, nz), 0));
+      const n = Math.hypot(nx, nz) || 1;
+      nx /= n;
+      nz /= n;
+      cotes[cote].push(piece(BOITE, creme[numero++ % 3], cx + (nx * E) / 2, (y0 + y1) / 2, cz + (nz * E) / 2, 0, Math.atan2(nx, nz), 0, longueur, y1 - y0, E));
     };
-    const L = M.demiLargeur;
-    mur(-L, M.arriere, L, M.arriere);
+    // (Le mur du fond déborde aux deux bouts : les angles sont pleins, sans fente entre deux murs.)
+    mur('arriere', -L - E, M.arriere, L + E, M.arriere);
     for (const s of [-1, 1]) {
+      const cote: CoteMaison = s < 0 ? 'gauche' : 'droite';
       // Chaque côté a une fenêtre : le mur est fait de quatre morceaux autour d'elle.
-      mur(s * L, M.arriere, s * L, MILIEU_MAISON - 0.8);
-      mur(s * L, MILIEU_MAISON + 0.8, s * L, M.avant);
-      mur(s * L, MILIEU_MAISON - 0.8, s * L, MILIEU_MAISON + 0.8, 0, 1.0);
-      mur(s * L, MILIEU_MAISON - 0.8, s * L, MILIEU_MAISON + 0.8, 2.0, M.hauteur);
+      mur(cote, s * L, M.arriere, s * L, MILIEU_MAISON - 0.8);
+      mur(cote, s * L, MILIEU_MAISON + 0.8, s * L, M.avant + E);
+      mur(cote, s * L, MILIEU_MAISON - 0.8, s * L, MILIEU_MAISON + 0.8, 0, 1.0);
+      mur(cote, s * L, MILIEU_MAISON - 0.8, s * L, MILIEU_MAISON + 0.8, 2.0, M.hauteur);
       // La façade, de part et d'autre de la porte.
-      mur(s * M.porte, M.avant, s * L, M.avant);
+      mur('facade', s * M.porte, M.avant, s * L, M.avant);
     }
-    mur(-M.porte, M.avant, M.porte, M.avant, 2.15, M.hauteur);
-    this.matMursMaison = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide });
-    const parois = new THREE.Mesh(fusionner(murs), this.matMursMaison);
-    parois.castShadow = true;
-    parois.receiveShadow = true;
-    groupe.add(parois);
+    mur('facade', -M.porte, M.avant, M.porte, M.avant, 2.15, M.hauteur);
+    this.matMursMaison = new THREE.MeshStandardMaterial({ vertexColors: true });
+    for (const cote of Object.keys(cotes) as CoteMaison[]) {
+      const pan = new THREE.Mesh(fusionner(cotes[cote]), this.matMursMaison);
+      pan.castShadow = true;
+      pan.receiveShadow = true;
+      groupe.add(pan);
+      this.mursMaison[cote] = pan;
+    }
 
     // Le toit à deux pentes (il couvre aussi le perron), ses pignons et sa faîtière.
     const toit: THREE.BufferGeometry[] = [];
@@ -2276,17 +3050,24 @@ export class Monde {
    * À appeler à chaque image avec la position du joueur : quand il est dans sa maison, le toit disparaît et
    * l'on ne dessine plus que l'envers des murs (ceux du fond restent, ceux qui cacheraient la vue s'effacent).
    */
-  majMaison(x: number, z: number): void {
+  majMaison(x: number, z: number, camera?: THREE.Camera): void {
     const lx = -(z - MAISON.z);
     const lz = x - MAISON.x;
-    const dedans = Math.abs(lx) < PIECE_MAISON.demiLargeur + 0.1 && lz > PIECE_MAISON.arriere - 0.1 && lz < PIECE_MAISON.avant + 0.15;
-    if (dedans === this.dansMaison) return;
+    const M = PIECE_MAISON;
+    const dedans = Math.abs(lx) < M.demiLargeur + 0.1 && lz > M.arriere - 0.1 && lz < M.avant + 0.15;
     this.dansMaison = dedans;
     if (this.toitMaison) this.toitMaison.visible = !dedans;
-    if (this.matMursMaison) {
-      this.matMursMaison.side = dedans ? THREE.BackSide : THREE.DoubleSide;
-      this.matMursMaison.needsUpdate = true;
-    }
+    // Dans la maison, la caméra recule derrière le joueur et passe souvent de l'autre côté d'un mur : on cache
+    // le pan (ou les deux pans, dans un angle) qui se trouve entre elle et le joueur. Les autres restent pleins.
+    const cx = camera ? -(camera.position.z - MAISON.z) : lx;
+    const cz = camera ? camera.position.x - MAISON.x : lz;
+    const masque: Record<CoteMaison, boolean> = {
+      arriere: dedans && cz < M.arriere + 0.05,
+      facade: dedans && cz > M.avant - 0.05,
+      gauche: dedans && cx < -M.demiLargeur + 0.05,
+      droite: dedans && cx > M.demiLargeur - 0.05,
+    };
+    for (const cote of Object.keys(this.mursMaison) as CoteMaison[]) this.mursMaison[cote]!.visible = !masque[cote];
   }
 
   /** Les blocs éboulés sur les flancs du piton rocheux (le sommet reste dégagé : on peut y monter). */
@@ -2311,7 +3092,10 @@ export class Monde {
       r.receiveShadow = true;
       this.scene.add(r);
       OBSTACLES.push({ x, z, rayon: (r.scale.x + r.scale.z) * 0.46, haut: r.position.y + r.scale.y * 0.5 });
-      if (taille > 1.5) this.perchoirs.push(new THREE.Vector3(x, r.position.y + r.scale.y * 0.66, z));
+      if (taille > 1.5) {
+        this.perchoirs.push(new THREE.Vector3(x, r.position.y + r.scale.y * 0.66, z));
+        this.rochersPerches.push(r);
+      }
       poses++;
     }
   }
@@ -2402,6 +3186,10 @@ export class Monde {
       cogner(TAILLEUR.x, TAILLEUR.z, TAILLEUR.rayon + b.rayon, false);
       cogner(RESTAURANT.x, RESTAURANT.z, RESTAURANT.rayon + b.rayon, false);
       cogner(CONCOURS.x, CONCOURS.z, CONCOURS.rayon + b.rayon, false);
+      cogner(EXPLORATION.x, EXPLORATION.z, EXPLORATION.rayon + b.rayon, false);
+      cogner(PANNEAU_PROJETS.x, PANNEAU_PROJETS.z, PANNEAU_PROJETS.rayon + b.rayon, false);
+      if (ILE.aquarium) cogner(AQUARIUM.x, AQUARIUM.z, AQUARIUM.rayon + b.rayon, false);
+      if (ILE.phare) cogner(PHARE.x, PHARE.z, PHARE.rayon + b.rayon, false);
       cogner(0, 0, RAYON_RIVAGE + 14, true);
 
       b.maillage.position.set(b.x, b.y, b.z);
@@ -2456,7 +3244,7 @@ export class Monde {
     return geo;
   }
 
-  /** Objets de plage : parasols, serviettes, ballon, château de sable, coquillages, étoiles de mer. */
+  /** Objets de plage : parasols, serviettes, ballon, château de sable, coquillages. */
   private creerPlage(): void {
     const h = this.hasard;
     const pieces: THREE.BufferGeometry[] = [];
@@ -2540,22 +3328,20 @@ export class Monde {
     );
     this.scene.add(assembler(pieces));
 
-    // Coquillages et étoiles de mer éparpillés sur le sable.
+    // Coquillages éparpillés sur le sable (les étoiles de mer, elles, sont vivantes : voir faune.ts).
     const matrice = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const couleur = new THREE.Color();
     const semer = (geo: THREE.BufferGeometry, nombre: number, teintes: number[], taille: number, materiau: THREE.Material = MAT_PEINT, leve = 0.02) => {
-      const lot = new THREE.InstancedMesh(geo, materiau, nombre);
+      const poses: { m: THREE.Matrix4; c: THREE.Color }[] = [];
       for (let i = 0; i < nombre; i++) {
         const p = surPlage(h() * 360, 40 + h() * 19.5);
         const t = taille * (0.6 + h() * 0.9);
         q.setFromEuler(new THREE.Euler(0, h() * 6.3, 0));
         matrice.compose(new THREE.Vector3(p.x, p.y + leve, p.z), q, new THREE.Vector3(t, t, t));
-        lot.setMatrixAt(i, matrice);
-        lot.setColorAt(i, couleur.set(teintes[Math.floor(h() * teintes.length)]));
+        poses.push({ m: matrice.clone(), c: couleur.set(teintes[Math.floor(h() * teintes.length)]).clone() });
       }
-      lot.receiveShadow = true;
-      this.scene.add(lot);
+      this.lotir(geo, materiau, poses, 75);
     };
     // Le gros coquillage : une coquille en éventail (comme une coquille Saint-Jacques), bombée, avec ses côtes
     // qui rayonnent depuis la charnière, son bord festonné et ses stries de croissance.
@@ -2612,43 +3398,6 @@ export class Monde {
       return geo;
     })();
     semer(coquille, 110, [0xfff1e6, 0xffc8dd, 0xf8edeb, 0xffd6a5, 0xe9edc9, 0xf4b393, 0xfbe3c8], 1.15, MAT_PEINT_DOUBLE, 0.005);
-    // Étoile de mer en volume : cinq bras charnus, bombés le long de leur arête et qui s'affinent
-    // vers une pointe un peu relevée, autour d'un cœur plus épais.
-    const TOURS = 60;
-    const ANNEAUX = 7;
-    const sommetsEtoile: number[] = [];
-    const teintesEtoile: number[] = [];
-    const facesEtoile: number[] = [];
-    for (let j = 0; j <= ANNEAUX; j++) {
-      const t = j / ANNEAUX;
-      for (let i = 0; i < TOURS; i++) {
-        const a = (i / TOURS) * Math.PI * 2;
-        // 1 sur l'axe d'un bras, 0 dans le creux entre deux bras.
-        const bras = Math.pow(0.5 + 0.5 * Math.cos(5 * a), 1.7);
-        const rayon = 0.075 + 0.16 * bras;
-        const r = rayon * t;
-        const coeur = Math.exp(-(r * r) / 0.006);
-        const y = 0.014 + (0.06 * coeur + 0.045 * bras * (1 - t * t)) * (1 - Math.pow(t, 6)) + 0.012 * bras * t * t * t;
-        sommetsEtoile.push(Math.cos(a) * r, y, Math.sin(a) * r);
-        // Petits grains clairs sur le dos, bord un peu plus sombre.
-        const grain = (i * 7 + j * 13) % 5 === 0 && t > 0.15 && t < 0.9 ? 1.25 : 1;
-        const c = (0.78 + 0.22 * (1 - t)) * grain;
-        teintesEtoile.push(c, c, c);
-      }
-    }
-    for (let j = 0; j < ANNEAUX; j++) {
-      for (let i = 0; i < TOURS; i++) {
-        const a = j * TOURS + i;
-        const b = j * TOURS + ((i + 1) % TOURS);
-        facesEtoile.push(a, a + TOURS, b, b, a + TOURS, b + TOURS);
-      }
-    }
-    const etoileIndexee = new THREE.BufferGeometry();
-    etoileIndexee.setAttribute('position', new THREE.Float32BufferAttribute(sommetsEtoile, 3));
-    etoileIndexee.setAttribute('color', new THREE.Float32BufferAttribute(teintesEtoile, 3));
-    etoileIndexee.setIndex(facesEtoile);
-    etoileIndexee.computeVertexNormals();
-    semer(etoileIndexee.toNonIndexed(), 26, [0xff7b54, 0xffb26b, 0xe85d75], 1.15, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }), 0.035);
   }
 
   private creerBoutique(): void {
@@ -3150,7 +3899,10 @@ vFogDepth *= 0.55;`);
       r.receiveShadow = true;
       this.scene.add(r);
       if (hauteurTerrain(x, z) < 0.3) this.rochersMarins.push(r);
-      if (taille > 2) this.perchoirs.push(new THREE.Vector3(x, r.position.y + r.scale.y * 0.5, z));
+      if (taille > 2) {
+        this.perchoirs.push(new THREE.Vector3(x, r.position.y + r.scale.y * 0.5, z));
+        this.rochersPerches.push(r);
+      }
       return r;
     };
     for (const ilot of ILOTS) {
@@ -3179,7 +3931,7 @@ vFogDepth *= 0.55;`);
         const z = ilot.z + Math.cos(a) * d;
         const modele = this.modelesPalmiers[Math.floor(h() * this.modelesPalmiers.length)];
         const palmier = new THREE.Group();
-        const tronc = new THREE.Mesh(modele.tronc, MAT_PEINT);
+        const tronc = new THREE.Mesh(modele.tronc, this.matTronc);
         tronc.castShadow = true;
         const couronne = new THREE.Mesh(modele.palmes, this.matPalmes);
         couronne.position.copy(modele.sommet);
@@ -3383,16 +4135,7 @@ vFogDepth *= 0.55;`);
       ...[0, 1, 2, 3].map(() => piece(coque, 0x7d7a32, (g() - 0.5) * 0.5, 0.04, (g() - 0.5) * 0.5, 0, 0, 0, 0.035, 0.03, 0.05)),
     ]);
 
-    const lot = (geo: THREE.BufferGeometry, materiau: THREE.Material, poses: Pose[]) => {
-      if (!poses.length) return;
-      const m = new THREE.InstancedMesh(geo, materiau, poses.length);
-      poses.forEach((p, i) => {
-        m.setMatrixAt(i, p.m);
-        m.setColorAt(i, p.c);
-      });
-      m.receiveShadow = true;
-      this.scene.add(m);
-    };
+    const lot = (geo: THREE.BufferGeometry, materiau: THREE.Material, poses: Pose[]) => this.lotir(geo, materiau, poses, 85);
     lot(geoPatelle, MAT_PEINT, patelles);
     lot(geoMoules, MAT_PEINT, moules);
     lot(geoBalanes, MAT_PEINT, balanes);
@@ -3503,21 +4246,78 @@ vFogDepth *= 0.55;`);
     // Un éclat de coquille roulé par la mer.
     const geoEclat = fusionner([piece(new THREE.SphereGeometry(1, 5, 2, 0, Math.PI * 2, 0, Math.PI / 2), blanc, 0, 0, 0, 0, 0, 0, 1, 0.18, 0.7)]);
 
-    const lot = (geo: THREE.BufferGeometry, poses: Pose[]) => {
-      if (!poses.length) return;
-      const m = new THREE.InstancedMesh(geo, MAT_PEINT_DOUBLE, poses.length);
-      poses.forEach((p, i) => {
-        m.setMatrixAt(i, p.m);
-        m.setColorAt(i, p.c);
-      });
-      m.receiveShadow = true;
-      this.scene.add(m);
-    };
+    const lot = (geo: THREE.BufferGeometry, poses: Pose[]) => this.lotir(geo, MAT_PEINT_DOUBLE, poses, 60);
     lot(geoCoque, coques);
     lot(geoTelline, tellines);
     lot(geoSpirale, spirales);
     lot(geoCouteau, couteaux);
     lot(geoEclat, eclats);
+  }
+
+  /**
+   * Des roches au fond de la mer, autour de l'île et des îlots : des amas de deux à huit pierres de tailles
+   * inégales (une grosse, quelques moyennes, des galets autour), à moitié enfouies dans le sable, et quelques
+   * pierres isolées. On les voit sous l'eau claire, depuis la plage ou le bateau. (Un hasard à part : le reste
+   * du décor ne bouge pas.)
+   */
+  private creerRochesSousMarines(): void {
+    const h = generateur(52417);
+    // Trois formes de pierre : une boule bosselée, plus ou moins aplatie, aux faces adoucies.
+    const formes = [0, 1, 2].map((n) => {
+      const brut = new THREE.IcosahedronGeometry(1, 2);
+      brut.deleteAttribute('uv');
+      brut.deleteAttribute('normal');
+      const geo = mergeVertices(brut);
+      const pos = geo.attributes.position;
+      const v = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        const bosse = 1 + 0.22 * Math.sin(v.x * (3 + n) + v.y * 2.1 + n) * Math.cos(v.z * (2.5 + n * 0.7) - v.y) + 0.08 * Math.sin(v.x * 9 + v.z * 7 + n * 2);
+        pos.setXYZ(i, v.x * bosse * (1 + 0.25 * n), v.y * bosse * (0.65 - 0.08 * n), v.z * bosse);
+      }
+      geo.computeVertexNormals();
+      return teinter(geo, 0xffffff);
+    });
+    const teintes = [0x6f6a63, 0x7d776d, 0x5f5d57, 0x6b6e66, 0x80786a, 0x5b6158];
+    const poses: { m: THREE.Matrix4; c: THREE.Color }[][] = formes.map(() => []);
+    const matrice = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const euler = new THREE.Euler();
+    const couleur = new THREE.Color();
+    const poser = (x: number, z: number, taille: number) => {
+      const fond = hauteurTerrain(x, z);
+      // Seulement sous l'eau, là où elle est assez claire pour qu'on les voie (pas au fond des grands creux),
+      // et pas sur le chemin des pontons.
+      if (fond > -0.35 || fond < -2.8 || surPonton(x, z, 2)) return;
+      euler.set((h() - 0.5) * 0.5, h() * Math.PI * 2, (h() - 0.5) * 0.5);
+      q.setFromEuler(euler);
+      // (À moitié enfouie dans le sable.)
+      matrice.compose(new THREE.Vector3(x, fond - taille * 0.28, z), q, new THREE.Vector3(taille, taille, taille * (0.8 + h() * 0.4)));
+      // Un peu de vert d'algue sur certaines.
+      couleur.setHex(teintes[Math.floor(h() * teintes.length)]).multiplyScalar(0.85 + h() * 0.3);
+      if (h() < 0.3) couleur.lerp(new THREE.Color(0x4f6a3e), 0.35);
+      poses[Math.floor(h() * formes.length)].push({ m: matrice.clone(), c: couleur.clone() });
+    };
+    const centres = [{ x: 0, z: 0, r: RAYON_RIVAGE }, { x: LOBE2.x, z: LOBE2.z, r: LOBE2.rayon }, { x: LOBE3.x, z: LOBE3.z, r: LOBE3.rayon }, ...ILOTS.map((i) => ({ x: i.x, z: i.z, r: i.rayon }))];
+    for (let amas = 0; amas < 170; amas++) {
+      const centre = centres[amas < 90 ? Math.floor(h() * 3) : 3 + Math.floor(h() * ILOTS.length)];
+      const cap = h() * Math.PI * 2;
+      const loin = centre.r + 2 + Math.pow(h(), 1.8) * 26;
+      const cx = centre.x + Math.sin(cap) * loin;
+      const cz = centre.z + Math.cos(cap) * loin;
+      // Un amas : une grosse pierre, quelques moyennes autour, et des galets (parfois une pierre seule).
+      const seule = h() < 0.25;
+      const grosse = 0.3 + h() * 0.65;
+      poser(cx, cz, grosse);
+      if (seule) continue;
+      const nombre = 2 + Math.floor(h() * 7);
+      for (let k = 0; k < nombre; k++) {
+        const a = h() * Math.PI * 2;
+        const d = grosse * (0.8 + h() * 2.2);
+        poser(cx + Math.sin(a) * d, cz + Math.cos(a) * d, grosse * (0.18 + h() * 0.55));
+      }
+    }
+    formes.forEach((forme, i) => this.lotir(forme, MAT_PEINT, poses[i], 110));
   }
 
   /**
@@ -3557,7 +4357,7 @@ vFogDepth *= 0.55;`);
       let mini = Infinity;
       let maxi = -Infinity;
       for (let i = 0; i < pos.count; i++) {
-        if (Math.abs(pos.getY(i) - haut) > 0.3) continue;
+        if (Math.abs(pos.getY(i) - haut) > 0.12) continue;
         mini = Math.min(mini, pos.getX(i));
         maxi = Math.max(maxi, pos.getX(i));
       }
@@ -3568,7 +4368,7 @@ vFogDepth *= 0.55;`);
       const x = HAMAC.x + ax * pied;
       const z = HAMAC.z + az * pied;
       const palmier = new THREE.Group();
-      const tronc = new THREE.Mesh(modele.tronc, MAT_PEINT);
+      const tronc = new THREE.Mesh(modele.tronc, this.matTronc);
       tronc.castShadow = true;
       const couronne = new THREE.Mesh(modele.palmes, this.matPalmes!);
       couronne.position.copy(modele.sommet);
@@ -3609,18 +4409,30 @@ vFogDepth *= 0.55;`);
       for (let k = 0; k < 3; k++) couleurs.set([bande.r, bande.g, bande.b], (t * 3 + k) * 3);
     }
     tissu.setAttribute('color', new THREE.BufferAttribute(couleurs, 3));
-    p.push(tissu);
+    // La toile, ses barres, les cordes qui vont aux attaches et le coussin se balancent ensemble autour de la ligne
+    // qui joint les deux attaches (voir majHamac) ; les cordes nouées aux troncs, elles, ne bougent pas.
+    const balance: THREE.BufferGeometry[] = [tissu];
     // À chaque bout : une barre de bois qui tient la toile ouverte, et les cordes qui filent vers le tronc.
     for (const s of [-1, 1]) {
       const y = creux(s);
       const attache = attaches[s < 0 ? 0 : 1];
-      p.push(corde(new THREE.Vector3(-0.13, y, s * demi), new THREE.Vector3(0.13, y, s * demi), 0.018, 0x8a5a33));
-      for (const cote of [-0.11, 0, 0.11]) p.push(corde(new THREE.Vector3(cote, y, s * demi), attache, 0.008, 0xd8c9a3));
+      balance.push(corde(new THREE.Vector3(-0.13, y, s * demi), new THREE.Vector3(0.13, y, s * demi), 0.018, 0x8a5a33));
+      for (const cote of [-0.11, 0, 0.11]) balance.push(corde(new THREE.Vector3(cote, y, s * demi), attache, 0.008, 0xd8c9a3));
     }
     // Un petit coussin, du côté de la tête.
-    p.push(boule(0xfdf6e3, 0.17, 0, creux(-0.72) + 0.09, -0.72 * demi, 1.3, 0.45, 0.8));
+    balance.push(boule(0xfdf6e3, 0.17, 0, creux(-0.72) + 0.09, -0.72 * demi, 1.3, 0.45, 0.8));
     const maillage = assembler(p, MAT_PEINT_DOUBLE);
     groupe.add(maillage);
+    const axe = (attaches[0].y + attaches[1].y) / 2;
+    const pendule = new THREE.Group();
+    pendule.position.y = axe;
+    const toileBalancee = assembler(
+      balance.map((g) => g.translate(0, -axe, 0)),
+      MAT_PEINT_DOUBLE,
+    );
+    pendule.add(toileBalancee);
+    groupe.add(pendule);
+    this.penduleHamac = pendule;
     this.scene.add(groupe);
     // (On ne passe pas à travers la toile ; en sautant, on peut même monter dessus.)
     OBSTACLES.push({ x: HAMAC.x, z: HAMAC.z, rayon: 0.55, haut: y0 + 0.78 });
@@ -3716,7 +4528,10 @@ vFogDepth *= 0.55;`);
       const oiseaux = new THREE.Group();
       const mouettes: THREE.Object3D[] = [];
       for (let i = 0; i < 2; i++) {
-        const oiseau = creerMouette(this.hasard() < 0.2);
+        const geant = this.hasard() < 0.2;
+        // (Une seule mouette sur la plupart des remous, deux sur un remous sur trois : le ciel était trop chargé.)
+        if (i === 1 && this.remous.length % 3 !== 0) continue;
+        const oiseau = creerMouette(geant);
         oiseau.scale.setScalar(1.5);
         mouettes.push(oiseau);
         const ao = i * Math.PI;
@@ -3769,6 +4584,15 @@ vFogDepth *= 0.55;`);
 
   maj(dt: number, t: number, camera: THREE.Camera): void {
     horloge.value = t;
+    this.majAmenagements(dt, t);
+    this.majDetails(camera);
+    // Le hamac se balance doucement, d'autant plus fort que le vent souffle (et que les rafales passent), à son
+    // rythme de pendule : un aller-retour en trois secondes environ.
+    if (this.penduleHamac) {
+      this.phaseHamac += dt * (2.1 + 0.3 * Math.sin(t * 0.13));
+      const ampleur = (0.025 + 0.2 * VENT.rafale) * (this.hamacOccupe ? 0.25 : 1);
+      this.penduleHamac.rotation.z = ampleur * Math.sin(this.phaseHamac) + 0.25 * ampleur * Math.sin(this.phaseHamac * 2.7 + 1);
+    }
     this.ciel.position.copy(camera.position);
     // La mer suit la caméra : son découpage fin reste toujours sous les yeux du joueur.
     this.eau.position.set(camera.position.x, 0, camera.position.z);

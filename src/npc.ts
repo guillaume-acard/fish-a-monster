@@ -314,7 +314,7 @@ interface Crabe {
  * de côté et vont se jeter à l'eau. Ils détalent si on s'approche.
  */
 export class Crabes {
-  private liste: Crabe[] = [];
+  liste: Crabe[] = [];
 
   constructor(scene: THREE.Scene, nombre = 4) {
     for (let i = 0; i < nombre; i++) {
@@ -498,7 +498,7 @@ export class Mouettes {
         y: 9 + Math.random() * 6,
         z: 60 + Math.cos(a) * 50,
         cap: Math.random() * 6.3,
-        vitesse: 6,
+        vitesse: 8,
         cible: new THREE.Vector3(Math.sin(a) * 30, 10, 60),
         // Les premières se posent vite, pour qu'on les remarque.
         chrono: 3 + i * 6 + Math.random() * 5,
@@ -549,7 +549,7 @@ export class Mouettes {
         }
       } else if (m.etat === 'envol') {
         // Décollage : de grands coups d'ailes, elle grimpe vite.
-        m.vitesse = Math.min(7, m.vitesse + dt * 5);
+        m.vitesse = Math.min(9, m.vitesse + dt * 6);
         m.y += dt * 3.2;
         if (m.chrono <= 0) {
           m.etat = 'vol';
@@ -565,7 +565,7 @@ export class Mouettes {
         const virage = (m.etat === 'approche' && distance < 5 ? 6 : 1.6) * dt;
         m.cap += Math.max(-virage, Math.min(virage, ecart));
         if (m.etat === 'vol') {
-          m.vitesse += (6.5 - m.vitesse) * Math.min(1, dt * 2);
+          m.vitesse += (8.5 - m.vitesse) * Math.min(1, dt * 2);
           m.y += (m.cible.y - m.y) * Math.min(1, dt * 0.6);
           if (distance < 6) m.cible.set(jx + (Math.random() - 0.5) * 110, 8 + Math.random() * 9, jz + (Math.random() - 0.5) * 110);
           if (m.chrono <= 0) {
@@ -579,7 +579,7 @@ export class Mouettes {
           }
         } else {
           // Approche : elle descend en ralentissant, et se pose.
-          m.vitesse = Math.max(1.6, Math.min(6.5, distance * 0.9));
+          m.vitesse = Math.max(1.6, Math.min(8.5, distance * 0.9));
           const hauteur = m.cible.y + Math.min(9, Math.max(0, distance - 1.2) * 0.4);
           m.y += (hauteur - m.y) * Math.min(1, dt * 2.5);
           // (Quelqu'un est là où elle voulait se poser : elle renonce.)

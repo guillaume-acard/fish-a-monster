@@ -126,8 +126,12 @@
         <div class="raccourci" data-raccourci="equipement" title="Équipement (R)">🎣<kbd>R</kbd></div>
         <div class="raccourci" data-raccourci="carte" title="Carte de l'île (M)">🗺️<kbd>M</kbd></div>
         <div class="raccourci" data-raccourci="inventaire" title="Inventaire, collection et badges (I)">🎒<kbd>I</kbd></div>
+        <div class="raccourci cache" id="raccourci-creuser" data-raccourci="creuser" title="Creuser avec la pelle (F)">⛏️<kbd>F</kbd></div>
+        <div class="raccourci cache" id="raccourci-photo" data-raccourci="photo" title="Appareil photo (Q)">📷<kbd class="touche-photo">Q</kbd></div>
+        <div class="raccourci cache" id="raccourci-album" data-raccourci="album" title="Album photo (L)">📔<kbd>L</kbd></div>
         <div class="raccourci cache" id="raccourci-joueurs" data-raccourci="joueurs" title="Pêcheurs, échanges et concours (J)">👥<kbd>J</kbd></div>
       </div>
+      <div id="evenements"></div>
       <div id="equipement-hud"></div>
       <div id="seau"></div>
       <div id="carte"><canvas id="carte-toile"></canvas><div id="carte-sonar"></div></div>
@@ -218,6 +222,26 @@
     <div id="grande-carte" class="panneau large cache"></div>
     <div id="joueurs" class="panneau large cache"></div>
     <div id="atelier" class="panneau large cache"></div>
+    <div id="exploration" class="panneau large cache"></div>
+    <div id="projets" class="panneau large cache"></div>
+    <div id="album" class="panneau large cache"></div>
+
+    <!-- Le viseur de l'appareil photo (touche Q en QWERTY, A en AZERTY). -->
+    <div id="photo" class="cache">
+      <div id="photo-cadre">
+        <i class="coin hg"></i><i class="coin hd"></i><i class="coin bg"></i><i class="coin bd"></i>
+        <i class="mire"></i>
+        <div id="photo-haut"><span id="photo-appareil"></span><span class="rec">● PHOTO</span></div>
+        <div id="photo-bas">
+          <span id="photo-etat"></span>
+          <span class="zoom"><span id="photo-zoom">×1</span><span class="jauge"><i id="photo-jauge"></i></span></span>
+        </div>
+      </div>
+      <div id="photo-repere" class="cache"><span id="photo-etiquette"></span></div>
+      <div id="photo-aide">Molette : zoom · Clic : prendre la photo · <span class="touche-photo">Q</span> ou clic droit : ranger l’appareil · L : album</div>
+      <div id="photo-tirage"></div>
+      <div id="photo-eclair"></div>
+    </div>
 
     <div id="sommeil"><span>💤</span></div>
 
@@ -233,6 +257,7 @@
         <button data-action="quitter">Quitter</button>
       </div>
     </div>
+    <div id="compteur-images" class="cache"></div>
     <div id="menu-parties" class="ecran sombre cache"></div>
     <div id="menu-multi" class="ecran sombre cache"></div>
     <div id="menu-options" class="ecran sombre cache">
@@ -242,6 +267,43 @@
         <label>Volume de la musique <input id="option-volume-musique" type="range" min="0" max="1" step="0.05" /></label>
         <label>Sensibilité de la souris <input id="option-sensibilite" type="range" min="0.2" max="3" step="0.1" /></label>
         <label class="case"><input id="option-plein-ecran" type="checkbox" /> Plein écran (F11)</label>
+        <h3>Graphismes</h3>
+        <label>Qualité
+          <select id="option-qualite">
+            <option value="basse">Basse (ordinateur modeste)</option>
+            <option value="moyenne">Moyenne</option>
+            <option value="haute">Haute</option>
+            <option value="perso">Personnalisée</option>
+          </select>
+        </label>
+        <label>Définition de l'image : <span id="option-resolution-valeur"></span> <input id="option-resolution" type="range" min="0.5" max="1" step="0.05" /></label>
+        <label>Ombres
+          <select id="option-ombres">
+            <option value="0">Aucune</option>
+            <option value="1">Simples</option>
+            <option value="2">Fines</option>
+            <option value="3">Très fines</option>
+          </select>
+        </label>
+        <label>Herbe, fleurs et coquillages visibles
+          <select id="option-details">
+            <option value="0">De près seulement</option>
+            <option value="1">À moyenne distance</option>
+            <option value="2">De loin</option>
+          </select>
+        </label>
+        <label class="case"><input id="option-occlusion" type="checkbox" /> Ombres douces dans les recoins</label>
+        <label class="case"><input id="option-halo" type="checkbox" /> Halo lumineux (soleil, éclats sur l'eau)</label>
+        <label class="case"><input id="option-lissage" type="checkbox" /> Bords lissés (anticrénelage)</label>
+        <label>Images par seconde
+          <select id="option-images-max">
+            <option value="30">30 (économe)</option>
+            <option value="60">60</option>
+            <option value="120">120</option>
+            <option value="0">Sans limite</option>
+          </select>
+        </label>
+        <label class="case"><input id="option-compteur" type="checkbox" /> Afficher les images par seconde</label>
       </div>
       <div class="boutons"><button data-action="retour">Retour</button></div>
     </div>
@@ -256,7 +318,7 @@
       </div>
       <p id="pause-multi" class="aide cache"></p>
       <p class="aide">
-        ZQSD ou flèches : se déplacer · Maj : courir · Espace : sauter (et ramener la ligne en pêchant) · Souris : regarder · E : agir / pêcher · I : inventaire · M : carte de l'île · R : équipement (canne et leurre) · J : pêcheurs, échanges et concours (en multijoueur) · F11 :
+        <span class="touches-marche">ZQSD</span> ou flèches : se déplacer · Maj : courir · Espace : sauter (et ramener la ligne en pêchant) · Souris : regarder · E : agir / pêcher · I : inventaire · M : carte de l'île · R : équipement (canne et leurre) · F : creuser (avec la pelle) · <span class="touche-photo">Q</span> : appareil photo · L : album photo · J : pêcheurs, échanges et concours (en multijoueur) · F11 :
         plein écran
       </p>
     </div>

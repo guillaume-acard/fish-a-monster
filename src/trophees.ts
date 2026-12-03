@@ -1,7 +1,7 @@
 // L'atelier des trophées : l'artisan naturalise un poisson du seau, qui va s'accrocher au mur de la maison.
 import type { Sons } from './audio';
 import { RARETES, especeParId, formaterArgent, formaterPoids, tailleDe } from './fish';
-import { PLACES_TROPHEES } from './maison';
+import { placesTrophees } from './maison';
 import type { Partie, PoissonPris } from './save';
 import { echapper, el } from './ui';
 import { vignettePoisson } from './vignettes';
@@ -53,7 +53,7 @@ export class Atelier {
         return;
       case 'naturaliser': {
         const poisson = partie.inventaire[arg];
-        if (!poisson || partie.trophees.length >= PLACES_TROPHEES || partie.argent < prixTrophee(poisson)) return;
+        if (!poisson || partie.trophees.length >= placesTrophees(partie) || partie.argent < prixTrophee(poisson)) return;
         partie.inventaire.splice(arg, 1);
         partie.argent -= prixTrophee(poisson);
         partie.trophees.push({ id: poisson.id, poids: poisson.poids });
@@ -72,7 +72,7 @@ export class Atelier {
   private rendre(): void {
     const partie = this.ctx.partie();
     const defilement = this.racine.querySelector('.defilant')?.scrollTop ?? 0;
-    const plein = partie.trophees.length >= PLACES_TROPHEES;
+    const plein = partie.trophees.length >= placesTrophees(partie);
     const ligne = (p: { id: string; poids: number }, droite: string) => {
       const e = especeParId(p.id);
       if (!e) return '';
@@ -111,7 +111,7 @@ export class Atelier {
         }</div>
         <div class="colonnes">
           <div><h3>Dans ton seau</h3>${seau}</div>
-          <div><h3>Sur tes murs (${partie.trophees.length} / ${PLACES_TROPHEES})</h3>${murs}</div>
+          <div><h3>Sur tes murs (${partie.trophees.length} / ${placesTrophees(partie)})</h3>${murs}</div>
         </div>
       </div>`;
     const zone = this.racine.querySelector('.defilant');

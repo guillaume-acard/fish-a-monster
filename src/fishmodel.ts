@@ -2,9 +2,9 @@
 // (écailles, dégradé du dos au ventre, rayures, taches, ouïes…) peinte dans une texture.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boule, cylindre, fusionner, piece, teinter } from './outils3d';
-import { horloge } from './shaders';
-import { lecteurMatiere } from './textures';
+import { boite, boule, cylindre, fusionner, piece, teinter } from './outils3d';
+import { horloge, troubler } from './shaders';
+import { imageIllustration, lecteurMatiere } from './textures';
 
 type Forme = 'classique' | 'plat' | 'requin' | 'epee' | 'lune' | 'ruban' | 'marteau';
 type RVB = [number, number, number];
@@ -447,14 +447,30 @@ const GLSL_SOUPLE = /* glsl */ `
     transformed.yz = vec2(c * transformed.y - s * transformed.z, s * transformed.y + c * transformed.z);
     float onde = sin(rythme - position.x * 5.5) * (0.03 + 0.1 * uVigueur);
     float arc = sin(rythme * 0.37 + ici * 0.7) * 0.24 * uVigueur;
-    transformed.z += (onde + arc) * souplesse;
+    // Dans un virage, le corps se courbe du côté où il tourne : la tête mène, la queue suit avec retard.
+    float courbe = -uVirage * (0.34 * souplesse - 0.05 * clamp(position.x - 0.25, 0.0, 0.25) / 0.25);
+    transformed.z += (onde + arc) * souplesse + courbe;
     // En se courbant, le corps ne s'allonge pas : la queue se rapproche un peu de la tête.
     transformed.x += abs(onde + arc) * souplesse * 0.3;
   }
 `;
 
+/** D'ordinaire, un poisson sous l'eau se voit à travers l'épaisseur de la mer. */
+const TROUBLE_SOUS_LEAU = { value: 1 };
+/** Le poisson présenté après la prise est hors de l'eau, en pleine lumière : ses couleurs sont les vraies. */
+const EN_PLEINE_LUMIERE = { value: 0 };
+
+/** Un poisson qui nage droit ne se courbe pas. */
+const TOUT_DROIT = { value: 0 };
+
 /** Rend un matériau de poisson souple ; `vigueur` règle à quel point il se débat. */
-function souple<T extends THREE.Material>(materiau: T, vigueur: { value: number }, phase: { value: number } | null = null): T {
+function souple<T extends THREE.Material>(
+  materiau: T,
+  vigueur: { value: number },
+  phase: { value: number } | null = null,
+  trouble: { value: number } = TROUBLE_SOUS_LEAU,
+  virage: { value: number } = TOUT_DROIT,
+): T {
   // Le shader tord le poisson : l'occlusion ambiante ne saurait pas où est sa surface, elle l'ignore.
   materiau.userData.sansOcclusion = true;
   materiau.onBeforeCompile = (shader) => {
@@ -463,9 +479,12 @@ function souple<T extends THREE.Material>(materiau: T, vigueur: { value: number 
     // Les poissons tranquilles avancent tous au rythme de l'horloge ; celui qu'on pêche a sa propre phase.
     shader.uniforms.uCadence = { value: phase ? 0 : 5 };
     shader.uniforms.uPhase = phase ?? { value: 0 };
+    shader.uniforms.uVirage = virage;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTemps;\nuniform float uVigueur;\nuniform float uCadence;\nuniform float uPhase;')
+      .replace('#include <common>', '#include <common>\nuniform float uTemps;\nuniform float uVigueur;\nuniform float uCadence;\nuniform float uPhase;\nuniform float uVirage;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${GLSL_SOUPLE}`);
+    // (Et sous l'eau, on le voit à travers l'épaisseur de la mer : ses couleurs s'éteignent avec la profondeur.)
+    troubler(shader, trouble);
   };
   materiau.customProgramCacheKey = () => 'poisson-souple';
   materiau.userData.souple = true;
@@ -475,6 +494,8 @@ function souple<T extends THREE.Material>(materiau: T, vigueur: { value: number 
 /** Le réglage d'un poisson souple : `value` est sa vigueur (0 à 1), `avancer` fait battre son corps d'un pas de temps. */
 export interface Souplesse {
   value: number;
+  /** De combien il vire en ce moment, de -1 à 1 (0 = tout droit) : son corps se courbe d'autant. */
+  virage: { value: number };
   avancer(dt: number): void;
 }
 
@@ -487,8 +508,10 @@ const NAGE_TRANQUILLE = { value: 0 };
  */
 export function assouplir(modele: THREE.Object3D): Souplesse {
   const phase = { value: 0 };
+  const virage = { value: 0 };
   const vigueur: Souplesse = {
     value: 0,
+    virage,
     avancer(dt: number) {
       phase.value += dt * (4.5 + 7.5 * this.value);
     },
@@ -498,10 +521,43 @@ export function assouplir(modele: THREE.Object3D): Souplesse {
     if (!(o instanceof THREE.Mesh)) return;
     const m = o.material as THREE.Material;
     if (!m.userData.souple) return;
-    if (!copies.has(m)) copies.set(m, souple(m.clone(), vigueur, phase));
+    if (!copies.has(m)) copies.set(m, souple(m.clone(), vigueur, phase, TROUBLE_SOUS_LEAU, virage));
     o.material = copies.get(m)!;
   });
   return vigueur;
+}
+
+/**
+ * Donne à ce poisson-là sa propre courbure dans les virages (les autres poissons de l'espèce restent droits) :
+ * il garde la nage tranquille de tous, mais on peut régler de combien son corps se courbe (de -1 à 1).
+ */
+export function rendreCourbable(modele: THREE.Object3D): { value: number } {
+  const virage = { value: 0 };
+  const copies = new Map<THREE.Material, THREE.Material>();
+  modele.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const m = o.material as THREE.Material;
+    if (!m.userData.souple) return;
+    if (!copies.has(m)) copies.set(m, souple(m.clone(), NAGE_TRANQUILLE, null, TROUBLE_SOUS_LEAU, virage));
+    o.material = copies.get(m)!;
+  });
+  return virage;
+}
+
+/**
+ * Sort ce poisson-là de l'eau pour de bon : on le montre en pleine lumière, avec ses couleurs naturelles, même
+ * si l'endroit de l'écran où on le présente se trouve sous la ligne de flottaison (la prise qu'on admire, un
+ * trophée). Les autres poissons de l'espèce ne changent pas.
+ */
+export function montrerEnPleineLumiere(modele: THREE.Object3D): void {
+  const copies = new Map<THREE.Material, THREE.Material>();
+  modele.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const m = o.material as THREE.Material;
+    if (!m.userData.souple) return;
+    if (!copies.has(m)) copies.set(m, souple(m.clone(), NAGE_TRANQUILLE, null, EN_PLEINE_LUMIERE));
+    o.material = copies.get(m)!;
+  });
 }
 
 /** Les textures sont longues à peindre : on garde les matériaux de chaque espèce en mémoire. */
@@ -578,10 +634,295 @@ export function creerPoisson(id: string): THREE.Group {
   if (id === 'mouette' || id === 'goeland') return creerMouette(id === 'goeland');
   let modele = modeles.get(id);
   if (!modele) {
-    modele = compacter(construirePoisson(id));
+    // Le modèle est taillé dans l'illustration de l'espèce ; sans image, on garde l'ancien modèle dessiné par le code.
+    modele = taillerDansIllustration(id, ALLURES[id] ?? DEFAUT) ?? compacter(construirePoisson(id));
     modeles.set(id, modele);
   }
   return modele.clone();
+}
+
+/**
+ * Taille le poisson dans son illustration : le modèle a exactement la silhouette et la peau de l'image.
+ * - La forme : on quadrille l'image ; là où il y a du poisson, la surface se bombe (le corps est épais, d'autant
+ *   plus qu'on est loin du bord), ailleurs elle reste plate. Les nageoires, la queue et tout ce qui dépasse de la
+ *   hauteur du corps restent minces. Le contour exact (les dents d'une nageoire, un barbillon) est découpé par la
+ *   transparence de l'image.
+ * - La peau : l'image elle-même, sur les deux flancs.
+ * Le poisson mesure 1 de long, la tête vers +x, la bouche à l'origine des hauteurs (comme les anciens modèles).
+ */
+function taillerDansIllustration(id: string, a: Allure): THREE.Group | null {
+  const image = imageIllustration(id);
+  if (!image || !image.width) return null;
+  // L'image en petit : assez pour mesurer la silhouette (la peau, elle, garde toute sa finesse).
+  const L = 224;
+  const H = Math.max(8, Math.round((L * image.height) / image.width));
+  const toile = document.createElement('canvas');
+  toile.width = L;
+  toile.height = H;
+  const ctx = toile.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(image, 0, 0, L, H);
+  const pixels = ctx.getImageData(0, 0, L, H).data;
+  const plein = (x: number, y: number) => x >= 0 && y >= 0 && x < L && y < H && pixels[(y * L + x) * 4 + 3] > 110;
+
+  // La boîte du poisson dans l'image.
+  let x0 = L;
+  let x1 = -1;
+  let y0 = H;
+  let y1 = -1;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < L; x++) {
+      if (!plein(x, y)) continue;
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
+  }
+  if (x1 - x0 < 16) return null;
+
+  // Pour chaque point du poisson, sa distance au bord (en points de l'image) : deux passes suffisent.
+  const loin = new Float32Array(L * H);
+  for (let i = 0; i < L * H; i++) loin[i] = pixels[i * 4 + 3] > 110 ? 1e6 : 0;
+  const voisin = (i: number, dx: number, dy: number, cout: number) => {
+    const x = (i % L) + dx;
+    const y = Math.floor(i / L) + dy;
+    const d = x < 0 || y < 0 || x >= L || y >= H ? 0 : loin[y * L + x];
+    if (d + cout < loin[i]) loin[i] = d + cout;
+  };
+  for (let i = 0; i < L * H; i++) {
+    if (!loin[i]) continue;
+    voisin(i, -1, 0, 1);
+    voisin(i, 0, -1, 1);
+    voisin(i, -1, -1, 1.414);
+    voisin(i, 1, -1, 1.414);
+  }
+  for (let i = L * H - 1; i >= 0; i--) {
+    if (!loin[i]) continue;
+    voisin(i, 1, 0, 1);
+    voisin(i, 0, 1, 1);
+    voisin(i, 1, 1, 1.414);
+    voisin(i, -1, 1, 1.414);
+  }
+  const lire = (tableau: Float32Array, x: number, y: number) => {
+    // (Lecture adoucie entre quatre points : la surface n'a pas de marches.)
+    const xa = Math.min(L - 2, Math.max(0, Math.floor(x)));
+    const ya = Math.min(H - 2, Math.max(0, Math.floor(y)));
+    const fx = Math.min(1, Math.max(0, x - xa));
+    const fy = Math.min(1, Math.max(0, y - ya));
+    const i = ya * L + xa;
+    return (tableau[i] * (1 - fx) + tableau[i + 1] * fx) * (1 - fy) + (tableau[i + L] * (1 - fx) + tableau[i + L + 1] * fx) * fy;
+  };
+  const distance = (x: number, y: number) => lire(loin, x, y);
+  /** Distance de chaque point à la zone marquée (0 dans la zone), en points de l'image : deux passes suffisent. */
+  const chanfrein = (dedans: (i: number) => boolean): Float32Array => {
+    const d = new Float32Array(L * H);
+    for (let i = 0; i < L * H; i++) d[i] = dedans(i) ? 0 : 1e6;
+    const voir = (i: number, dx: number, dy: number, cout: number) => {
+      const x = (i % L) + dx;
+      const y = Math.floor(i / L) + dy;
+      if (x < 0 || y < 0 || x >= L || y >= H) return;
+      const v = d[y * L + x] + cout;
+      if (v < d[i]) d[i] = v;
+    };
+    for (let i = 0; i < L * H; i++) {
+      voir(i, -1, 0, 1);
+      voir(i, 0, -1, 1);
+      voir(i, -1, -1, 1.414);
+      voir(i, 1, -1, 1.414);
+    }
+    for (let i = L * H - 1; i >= 0; i--) {
+      voir(i, 1, 0, 1);
+      voir(i, 0, 1, 1);
+      voir(i, 1, 1, 1.414);
+      voir(i, -1, 1, 1.414);
+    }
+    return d;
+  };
+
+  const longueur = x1 - x0 + 1;
+  // L'axe du corps : la hauteur moyenne des points les plus « profonds » dans la silhouette (le milieu du corps,
+  // pas celui d'une grande nageoire). Et la bouche : le bout du museau, tout à droite.
+  let sommeY = 0;
+  let poids = 0;
+  let dMax = 0;
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const d = loin[y * L + x];
+      if (!d) continue;
+      dMax = Math.max(dMax, d);
+      sommeY += y * d * d * d;
+      poids += d * d * d;
+    }
+  }
+  const axe = sommeY / Math.max(poids, 1e-6);
+  let museau = axe;
+  {
+    let somme = 0;
+    let n = 0;
+    for (let x = x1; x > x1 - 3; x--) {
+      for (let y = y0; y <= y1; y++) {
+        if (plein(x, y)) {
+          somme += y;
+          n++;
+        }
+      }
+    }
+    if (n) museau = somme / n;
+  }
+  // La demi-hauteur du corps, en points : celle de l'espèce, sans dépasser ce que montre l'image.
+  const demiCorps = Math.max(2, Math.min(dMax, (a.h * longueur) / 2));
+  // Le corps sans ses nageoires : on « ouvre » la silhouette, c'est-à-dire qu'on ne garde que ce qu'un disque de
+  // rayon `r` peut parcourir sans en sortir. Un aileron, une pectorale, une dorsale sont trop étroits : ils
+  // disparaissent, et seul le corps reste. C'est lui seul qui est bombé ; les nageoires restent minces.
+  const rayonOuverture = Math.max(2, demiCorps * 0.55);
+  const versCentres = chanfrein((i) => loin[i] >= rayonOuverture);
+  const loinCorps = chanfrein((i) => !(loin[i] > 0 && versCentres[i] <= rayonOuverture));
+  // La ligne du dos et celle du ventre, sans les nageoires qui en dépassent : pour chaque colonne de l'image, le
+  // haut et le bas de la silhouette, dont on retire les bosses étroites (une dorsale, un aileron, une pectorale
+  // qui pend). Ce qui dépasse de ces lignes est une nageoire : plate dès sa base.
+  const dos = new Float32Array(L).fill(Infinity);
+  const ventre = new Float32Array(L).fill(-Infinity);
+  for (let x = x0; x <= x1; x++) {
+    for (let y = y0; y <= y1; y++) {
+      if (!plein(x, y)) continue;
+      if (dos[x] === Infinity) dos[x] = y;
+      ventre[x] = y;
+    }
+  }
+  {
+    // (Une « ouverture » à une dimension : on érode puis on dilate sur une fenêtre de quelques pour cent de la
+    // longueur. Les bosses plus étroites que la fenêtre disparaissent ; la courbe du corps, large, reste.)
+    const fenetre = Math.max(2, Math.round(longueur * 0.09));
+    const passe = (source: Float32Array, garde: (a: number, b: number) => number): Float32Array => {
+      const sortie = new Float32Array(L).fill(source[0]);
+      for (let x = x0; x <= x1; x++) {
+        let v = source[x];
+        for (let k = Math.max(x0, x - fenetre); k <= Math.min(x1, x + fenetre); k++) {
+          if (Number.isFinite(source[k])) v = Number.isFinite(v) ? garde(v, source[k]) : source[k];
+        }
+        sortie[x] = v;
+      }
+      return sortie;
+    };
+    const dosOuvert = passe(passe(dos, Math.max), Math.min);
+    const ventreOuvert = passe(passe(ventre, Math.min), Math.max);
+    dos.set(dosOuvert);
+    ventre.set(ventreOuvert);
+  }
+  /** De combien ce point est à l'intérieur du corps (entre la ligne du dos et celle du ventre), en points. */
+  const dansLignes = (x: number, y: number) => {
+    const i = Math.min(x1, Math.max(x0, Math.round(x)));
+    if (!Number.isFinite(dos[i]) || !Number.isFinite(ventre[i])) return 0;
+    return Math.min(y - dos[i], ventre[i] - y);
+  };
+  // Le pédoncule : là où le corps est le plus étroit, juste avant la queue (dans la moitié arrière, à gauche).
+  // Tout ce qui est derrière, c'est la nageoire caudale : elle reste plate, même quand elle est large.
+  let pedoncule = -Infinity;
+  if (a.forme !== 'plat' && a.forme !== 'lune' && a.forme !== 'ruban') {
+    let plusEtroit = Infinity;
+    for (let x = Math.round(x0 + longueur * 0.08); x <= Math.round(x0 + longueur * 0.45); x++) {
+      let n = 0;
+      for (let y = y0; y <= y1; y++) if (plein(x, y)) n++;
+      // (À égalité, on garde le plus en arrière : le pédoncule est juste devant la queue.)
+      if (n > 0 && n < plusEtroit) {
+        plusEtroit = n;
+        pedoncule = x;
+      }
+    }
+  }
+  // Le quadrillage : une soixantaine de mailles sur la longueur, avec une marge d'une maille autour.
+  const pas = longueur / 62;
+  /**
+   * La demi-épaisseur du poisson en ce point de l'image (en longueurs de poisson). Elle est nulle sur toute la
+   * première maille à partir du bord : les deux flancs s'y rejoignent, et le contour découpé par l'image tombe
+   * dans cette bande. Sans cela, on voyait le jour entre les deux moitiés du poisson (surtout sur les gros).
+   */
+  const epaisseur = (x: number, y: number) => {
+    const brut = distance(x, y);
+    if (brut <= 0) return 0;
+    const d = brut - pas * 1.05;
+    // (Dans la bande du bord, les deux flancs sont à un cheveu l'un de l'autre.)
+    if (d <= 0) return 0.0006;
+    // (Un profil bien rond : le dos et le ventre sont bombés, pas en arête.)
+    const profil = (v: number) => {
+      const u = Math.min(1, Math.max(0, v) / Math.max(1, demiCorps * 0.92 - pas * 1.05));
+      return Math.pow(1 - (1 - u) * (1 - u), 0.5);
+    };
+    // Le corps : bombé d'après la distance au bord du corps seul (les nageoires n'y comptent pas).
+    const dansCorps = lire(loinCorps, x, y);
+    // Ce qui dépasse de la hauteur du corps (dorsale, voile, lobes de la queue) reste presque plat…
+    const hors = 1 - lisse(demiCorps * 1.05, demiCorps * 1.7, Math.abs(y - axe));
+    // …comme la queue, derrière le pédoncule (sinon, sur les gros poissons, elle a l'air gonflée).
+    const queue = Number.isFinite(pedoncule) ? lisse(pedoncule - longueur * 0.02, pedoncule + longueur * 0.05, x) : 1;
+    const corps = profil(Math.min(d, dansCorps - pas * 0.5, dansLignes(x, y) - pas * 0.5)) * hors * queue;
+    // Les nageoires : une fine membrane, à peine plus épaisse à leur base.
+    const nageoire = 0.08 * profil(d);
+    return 0.0006 + (a.e / 2) * Math.max(corps, nageoire);
+  };
+
+  const nx = Math.ceil(longueur / pas) + 2;
+  const ny = Math.ceil((y1 - y0 + 1) / pas) + 2;
+  const px = (i: number) => x0 - pas + i * pas;
+  const py = (j: number) => y0 - pas + j * pas;
+  const hauteurs = new Float32Array((nx + 1) * (ny + 1));
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) hauteurs[j * (nx + 1) + i] = epaisseur(px(i), py(j));
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const milieuX = (x0 + x1) / 2;
+  for (const flanc of [1, -1]) {
+    const numeros = new Int32Array((nx + 1) * (ny + 1)).fill(-1);
+    const sommet = (i: number, j: number) => {
+      const k = j * (nx + 1) + i;
+      if (numeros[k] < 0) {
+        numeros[k] = positions.length / 3;
+        positions.push((px(i) - milieuX) / longueur, -(py(j) - museau) / longueur, flanc * hauteurs[k]);
+        uvs.push((px(i) + 0.5) / L, 1 - (py(j) + 0.5) / H);
+      }
+      return numeros[k];
+    };
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        // (On ne garde que les mailles qui touchent le poisson.)
+        const k = j * (nx + 1) + i;
+        if (!(hauteurs[k] || hauteurs[k + 1] || hauteurs[k + nx + 1] || hauteurs[k + nx + 2])) continue;
+        const s00 = sommet(i, j);
+        const s10 = sommet(i + 1, j);
+        const s01 = sommet(i, j + 1);
+        const s11 = sommet(i + 1, j + 1);
+        if (flanc > 0) indices.push(s00, s01, s10, s10, s01, s11);
+        else indices.push(s00, s10, s01, s10, s11, s01);
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  const peau = new THREE.Texture(image);
+  peau.colorSpace = THREE.SRGBColorSpace;
+  peau.anisotropy = 4;
+  peau.needsUpdate = true;
+  const requin = a.forme === 'requin' || a.forme === 'marteau';
+  const materiau = souple(
+    new THREE.MeshPhongMaterial({
+      map: peau,
+      // Le contour exact vient de la transparence de l'image.
+      alphaTest: 0.5,
+      // La peau se voit des deux côtés : par la moindre fente entre les deux flancs, on voit l'intérieur du
+      // flanc d'en face (de la même couleur), jamais le ciel ou la mer à travers le poisson.
+      side: THREE.DoubleSide,
+      // Peau mouillée : reflets vifs, plus mats chez les requins.
+      shininess: requin ? 30 : 70,
+      specular: requin ? 0x2f3a44 : 0x55626e,
+    }),
+    NAGE_TRANQUILLE,
+  );
+  const modele = new THREE.Group();
+  modele.add(new THREE.Mesh(geo, materiau));
+  return modele;
 }
 
 function construirePoisson(id: string): THREE.Group {
@@ -700,7 +1041,7 @@ interface GeometriesMouette {
   bras: Map<number, THREE.BufferGeometry>;
   main: Map<number, THREE.BufferGeometry>;
 }
-const geometriesMouette = new Map<boolean, GeometriesMouette>();
+const geometriesMouette = new Map<string, GeometriesMouette>();
 /** Longueur du bras de l'aile, de l'épaule au poignet. */
 const LONGUEUR_BRAS = 0.36;
 
@@ -715,12 +1056,47 @@ function plume(points: [number, number][], couleur: number, epaisseur = 0): THRE
   return teinter(geo, couleur);
 }
 
-function geometrieMouette(geant: boolean) {
-  let g = geometriesMouette.get(geant);
+/** Une boule à peu de facettes : bien assez pour les petites pièces d'un oiseau (il y en a des dizaines dans le ciel). */
+const BOULE_OISEAU = new THREE.SphereGeometry(1, 14, 10);
+/** La tête et le cou, eux, se voient de près (la mouette voleuse, le perroquet) : une boule bien ronde. */
+const BOULE_TETE = new THREE.SphereGeometry(1, 26, 18);
+
+/**
+ * Une mandibule de bec : une forme lisse qui part large de la tête et s'effile jusqu'à la pointe, vers +x.
+ * `crochet` : de combien la pointe se recourbe vers le bas (le bec crochu d'un goéland, d'un ara) ; négatif, elle
+ * remonte. `dessus` : la mandibule du haut (bombée dessus, plate dessous) ou celle du bas (l'inverse).
+ */
+export function mandibule(couleur: number, longueur: number, hauteur: number, largeur: number, crochet: number, dessus: boolean, x = 0, y = 0): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(1, 18, 12);
+  // (On tourne la boule : ses pôles sont à la base et à la pointe du bec, ses méridiens courent le long.)
+  geo.rotateZ(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const t = (pos.getX(i) + 1) / 2;
+    // Le profil : épais à la base, il s'affine d'abord doucement puis vite vers la pointe.
+    const rayon = Math.pow(Math.max(0, 1 - Math.pow(t, 1.7)), 0.75);
+    const cercle = Math.hypot(pos.getY(i), pos.getZ(i)) || 1;
+    let vy = pos.getY(i) / cercle;
+    const vz = pos.getZ(i) / cercle;
+    // Le côté qui touche l'autre mandibule est presque plat : les deux se ferment l'une sur l'autre.
+    if (dessus ? vy < 0 : vy > 0) vy *= 0.18;
+    pos.setXYZ(i, x + longueur * t, y + hauteur * rayon * vy - crochet * Math.pow(t, 2.6), largeur * rayon * vz);
+  }
+  geo.computeVertexNormals();
+  return teinter(geo, couleur);
+}
+
+function geometrieMouette(geant: boolean, fou = false) {
+  const cle = `${geant}-${fou}`;
+  let g = geometriesMouette.get(cle);
   if (g) return g;
+  const boule = (couleur: number, r: number, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1) => piece(BOULE_OISEAU, couleur, x, y, z, 0, 0, 0, r * sx, r * sy, r * sz);
   const blanc = 0xfbfbf7;
-  const manteau = geant ? 0x3d4450 : 0xaeb6c2;
-  const jaune = 0xf2a900;
+  // (Le fou de Bassan est tout blanc, la tête teintée de jaune, le bout des ailes noir, le bec gris-bleu et les pattes sombres.)
+  const manteau = fou ? blanc : geant ? 0x3d4450 : 0xaeb6c2;
+  const jaune = fou ? 0x3a3f47 : 0xf2a900;
+  const tete = fou ? 0xf8ecc4 : blanc;
+  const bec = fou ? 0xb4c4d4 : 0xf2a900;
   // Corps fuselé : une sphère fine étirée, plus pointue vers la queue, ventre arrondi.
   const fuseau = new THREE.SphereGeometry(1, 28, 18);
   {
@@ -736,14 +1112,26 @@ function geometrieMouette(geant: boolean) {
     piece(fuseau, blanc, 0, 0, 0, 0, 0, 0, 0.3, 0.13, 0.125),
     // Manteau gris sur le dos, cou, tête ronde.
     boule(manteau, 0.2, -0.05, 0.045, 0, 1.15, 0.42, 0.6),
-    boule(blanc, 0.085, 0.21, 0.05, 0, 1.1, 0.95, 0.9),
-    boule(blanc, 0.092, 0.285, 0.085, 0, 1.05, 0.98, 0.92),
-    // Bec en deux parties, crochu au bout, avec sa tache rouge.
-    piece(new THREE.ConeGeometry(0.03, 0.15, 10), jaune, 0.43, 0.075, 0, 0, 0, -Math.PI / 2 - 0.1),
-    piece(new THREE.ConeGeometry(0.022, 0.12, 10), 0xe09400, 0.41, 0.058, 0, 0, 0, -Math.PI / 2),
-    boule(jaune, 0.016, 0.495, 0.058, 0, 1, 1.3, 0.8),
-    boule(0xc1121f, 0.012, 0.455, 0.05, 0.012, 1, 0.8, 0.6),
-    boule(0xc1121f, 0.012, 0.455, 0.05, -0.012, 1, 0.8, 0.6),
+    piece(BOULE_TETE, fou ? 0xfbf5e0 : blanc, 0.21, 0.05, 0, 0, 0, 0, 0.085 * 1.1, 0.085 * 0.95, 0.085 * 0.9),
+    // La tête : un crâne rond, un peu allongé vers le bec.
+    piece(BOULE_TETE, tete, 0.288, 0.085, 0, 0, 0, 0, 0.092 * 1.1, 0.092 * 0.96, 0.092 * 0.9),
+    ...(fou
+      ? [
+          // Le bec du fou : un long poignard gris-bleu, droit et pointu, souligné d'un trait noir jusqu'à l'œil.
+          mandibule(bec, 0.25, 0.03, 0.03, 0.006, true, 0.345, 0.078),
+          mandibule(0xa3b4c6, 0.23, 0.02, 0.026, -0.004, false, 0.345, 0.072),
+          boite(0x1b1b1f, 0.1, 0.005, 0.06, 0.36, 0.077, 0),
+        ]
+      : [
+          // Le bec : la mandibule du haut, forte et crochue au bout ; celle du bas, plus fine, avec sa tache
+          // rouge près de la pointe ; et les narines.
+          mandibule(bec, 0.155, 0.03, 0.027, 0.026, true, 0.35, 0.078),
+          mandibule(0xe09400, 0.13, 0.021, 0.023, -0.004, false, 0.35, 0.071),
+          boule(0xc1121f, 0.008, 0.438, 0.064, 0.0095, 1.6, 0.8, 0.5),
+          boule(0xc1121f, 0.008, 0.438, 0.064, -0.0095, 1.6, 0.8, 0.5),
+          boule(0x7a5200, 0.005, 0.4, 0.092, 0.012, 2.2, 0.6, 0.6),
+          boule(0x7a5200, 0.005, 0.4, 0.092, -0.012, 2.2, 0.6, 0.6),
+        ]),
     // Queue : cinq plumes en éventail.
     ...[-2, -1, 0, 1, 2].map((i) => {
       const plumeQueue = plume([[0, -0.028], [-0.26, -0.04], [-0.3, 0], [-0.26, 0.04], [0, 0.028]], i === 0 ? blanc : 0xf0f0ea);
@@ -755,9 +1143,9 @@ function geometrieMouette(geant: boolean) {
   ];
   for (const s of [-1, 1]) {
     // Yeux cerclés, pattes et pieds palmés.
-    corps.push(boule(0xf2a900, 0.02, 0.325, 0.11, s * 0.075, 1, 1, 0.5), boule(0x0a0a0a, 0.013, 0.328, 0.11, s * 0.082, 1, 1, 0.5));
+    corps.push(boule(fou ? 0xcfe3f2 : 0xf2a900, 0.02, 0.325, 0.11, s * 0.075, 1, 1, 0.5), boule(0x0a0a0a, 0.013, 0.328, 0.11, s * 0.082, 1, 1, 0.5));
     corps.push(cylindre(jaune, 0.009, 0.13, -0.04, -0.17, s * 0.045, 0, 0, 0.25));
-    const palme = plume([[0, 0], [0.09, 0.05], [0.1, 0], [0.09, -0.05]], 0xe09400);
+    const palme = plume([[0, 0], [0.09, 0.05], [0.1, 0], [0.09, -0.05]], fou ? 0x2a2d33 : 0xe09400);
     palme.rotateX(-Math.PI / 2);
     palme.translate(-0.06, -0.235, s * 0.045);
     corps.push(palme);
@@ -810,9 +1198,9 @@ function geometrieMouette(geant: boolean) {
       const [b1, b2] = pt(0.93, 0.6);
       const bout: [number, number] = [bx + dx * longueur, by + dy * longueur];
       const decale = dessus * (2 + i * 0.25);
-      main.push(plume([a1, m1, m2, a2], manteau, decale));
-      main.push(plume([m1, b1, bout, b2, m2], i < 6 ? 0x1b1b1f : manteau, decale));
-      if (i < 2) {
+      main.push(plume([a1, m1, m2, a2], fou ? 0x1b1b1f : manteau, decale));
+      main.push(plume([m1, b1, bout, b2, m2], fou || i < 6 ? 0x1b1b1f : manteau, decale));
+      if (i < 2 && !fou) {
         const [c1, c2] = pt(0.82, 0.55);
         const [d1, d2] = pt(0.9, 0.55);
         main.push(plume([c1, d1, d2, c2], blanc, decale + dessus * 0.5));
@@ -827,7 +1215,7 @@ function geometrieMouette(geant: boolean) {
     bras: new Map([[-1, gauche.bras], [1, droite.bras]]),
     main: new Map([[-1, gauche.main], [1, droite.main]]),
   };
-  geometriesMouette.set(geant, g);
+  geometriesMouette.set(cle, g);
   return g;
 }
 
@@ -835,8 +1223,8 @@ function geometrieMouette(geant: boolean) {
  * Une mouette détaillée, le bec vers +x. Chaque aile a deux articulations (l'épaule et le poignet) :
  * les pivots sont rangés dans `userData.ailes` ; utiliser `battreAiles` pour les animer.
  */
-export function creerMouette(geant = false): THREE.Group {
-  const geo = geometrieMouette(geant);
+export function creerMouette(geant = false, fou = false): THREE.Group {
+  const geo = geometrieMouette(geant, fou);
   const g = new THREE.Group();
   g.add(new THREE.Mesh(geo.corps, MAT_PLUMAGE));
   const ailes: THREE.Object3D[] = [];
