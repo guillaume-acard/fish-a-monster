@@ -12,4 +12,14 @@ contextBridge.exposeInMainWorld('natif', {
   arreterServeur: () => ipcRenderer.invoke('multi:arreter'),
   chercherServeurs: () => ipcRenderer.invoke('multi:chercher'),
   surPleinEcran: (suite) => ipcRenderer.on('plein-ecran', (_e, actif) => suite(!!actif)),
+  // Mise à jour : avant de recharger le jeu, l'application lui laisse le temps d'enregistrer la partie.
+  avantRechargement: (suite) =>
+    ipcRenderer.on('maj:avant', async () => {
+      try {
+        await suite();
+      } catch {
+        // (Tant pis : le jeu enregistre aussi tout seul, régulièrement.)
+      }
+      ipcRenderer.send('maj:pret');
+    }),
 });

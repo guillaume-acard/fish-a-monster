@@ -25,7 +25,7 @@ export const REGLAGES_PELICANS = {
   taille: 2.3,
 };
 
-type Etat = 'absent' | 'vol' | 'depart' | 'viser' | 'plonge' | 'flotte' | 'approche' | 'pose' | 'envol';
+type Etat = 'absent' | 'vol' | 'depart' | 'viser' | 'plonge' | 'sous' | 'flotte' | 'approche' | 'pose' | 'envol';
 
 interface Pelican {
   oiseau: THREE.Group;
@@ -50,6 +50,8 @@ interface Pelican {
   /** D'où part le plongeon, et où il en est (0 à 1). */
   depart: THREE.Vector3;
   t: number;
+  /** Il vient de crever la surface en remontant (1 → 0) : il danse sur l'eau et s'ébroue. */
+  sursaut: number;
 }
 
 /** Le bec et la poche : une matière lisse, à part (celle du décor verrait du bois dans ces orangés). */
@@ -89,6 +91,8 @@ export class Pelicans {
   liste: Pelican[] = [];
   /** Appelé quand un pélican crève la surface : `pris` = il a attrapé un poisson. */
   surPlongeon: (x: number, z: number, pris: boolean) => void = () => {};
+  /** Il ressort de l'eau (un remous, là où il crève la surface). */
+  surSortie: (x: number, z: number) => void = () => {};
 
   constructor(
     scene: THREE.Scene,
@@ -117,6 +121,7 @@ export class Pelicans {
         proie: null,
         depart: new THREE.Vector3(),
         t: 0,
+        sursaut: 0,
       });
     }
   }
@@ -261,16 +266,36 @@ export class Pelicans {
           }
           this.surPlongeon(m.x, m.z, vivant);
           m.proie = null;
-          m.etat = 'flotte';
-          m.chrono = hasard(3, 5);
+          m.etat = 'sous';
+          m.depart.set(m.x, m.y, m.z);
+          m.t = 0;
           m.vitesse = 0;
-          m.y = 0;
+        }
+      } else if (m.etat === 'sous') {
+        // Sous l'eau : son élan l'emporte, il s'enfonce à peine (c'est un gros oiseau plein d'air), se redresse et
+        // remonte comme un bouchon un peu plus loin.
+        m.t = Math.min(1, m.t + dt / 1.25);
+        const u = m.t;
+        const avance = 2.6 * (1 - (1 - u) * (1 - u));
+        m.x = m.depart.x + Math.cos(m.cap) * avance;
+        m.z = m.depart.z - Math.sin(m.cap) * avance;
+        m.y = m.depart.y * (1 - u) - 0.95 * Math.sin(Math.PI * u) * (1 - 0.3 * u);
+        const nez = u < 0.4 ? -1.15 * (1 - u / 0.4) : 0.1 + 0.75 * Math.sin((Math.PI * (u - 0.4)) / 0.6);
+        m.pique += (nez - m.pique) * Math.min(1, dt * 8);
+        battement = 0;
+        if (u >= 1) {
+          this.surSortie(m.x, m.z);
+          m.etat = 'flotte';
+          m.chrono = hasard(3.4, 5.4);
+          m.sursaut = 1;
         }
       } else if (m.etat === 'flotte') {
-        // Il remonte et flotte un moment, le temps d'avaler sa prise (le bec levé), puis redécolle.
-        m.y = 0.02 + Math.sin(m.phase * 1.7) * 0.05;
+        // Il flotte un moment, le temps d'avaler sa prise (le bec levé), puis redécolle. (L'élan de la remontée le
+        // soulève d'abord un instant ; il retombe, danse sur l'eau, et s'ébroue.)
+        m.sursaut *= Math.exp(-dt * 1.6);
+        m.y = 0.02 + Math.sin(m.phase * 1.7) * 0.05 + 0.18 * m.sursaut * Math.sin((1 - m.sursaut) * 8);
         m.pique += ((m.chrono > 1.6 ? 0.45 : 0.05) - m.pique) * Math.min(1, dt * 3);
-        battement = 0;
+        battement = m.sursaut > 0.22 && m.sursaut < 0.8 ? 1.4 : 0;
         if (m.chrono <= 0) {
           m.etat = 'envol';
           m.chrono = 2.2;
@@ -321,15 +346,16 @@ export class Pelicans {
         }
       }
 
-      if (m.etat !== 'pose' && m.etat !== 'plonge' && m.etat !== 'flotte') {
+      if (m.etat !== 'pose' && m.etat !== 'plonge' && m.etat !== 'sous' && m.etat !== 'flotte') {
         m.x += Math.cos(m.cap) * m.vitesse * dt;
         m.z -= Math.sin(m.cap) * m.vitesse * dt;
       }
 
       // Les ailes : repliées au repos, à demi fermées pendant le plongeon ; battements lents et amples.
-      const replie = m.etat === 'pose' || m.etat === 'flotte' ? 1 : m.etat === 'plonge' ? 0.72 : 0;
-      m.repli += (replie - m.repli) * Math.min(1, dt * (m.etat === 'plonge' ? 9 : 4));
-      battreAiles(m.oiseau, m.phase * 0.55, battement * (1 - m.repli));
+      const secoue = m.etat === 'flotte' && battement > 0;
+      const replie = m.etat === 'pose' ? 1 : m.etat === 'flotte' ? (secoue ? 0.55 : 1) : m.etat === 'sous' ? 0.9 : m.etat === 'plonge' ? 0.72 : 0;
+      m.repli += (replie - m.repli) * Math.min(1, dt * (m.etat === 'plonge' || secoue ? 9 : 4));
+      battreAiles(m.oiseau, m.phase * (secoue ? 2.2 : 0.55), battement * (1 - m.repli));
       for (const epaule of m.oiseau.userData.ailes as THREE.Object3D[]) {
         const cote = epaule.userData.cote as number;
         const poignet = epaule.userData.poignet as THREE.Object3D;
@@ -340,7 +366,8 @@ export class Pelicans {
       }
       const perche = m.etat === 'pose' ? m.repli : 0;
       m.pattes.visible = perche > 0.5;
-      m.oiseau.position.set(m.x, m.y + 0.196 * R.taille * perche + (m.etat === 'flotte' ? 0.1 : 0), m.z);
+      const assise = m.etat === 'flotte' ? 1 : m.etat === 'sous' ? m.t * m.t * m.t : 0;
+      m.oiseau.position.set(m.x, m.y + 0.196 * R.taille * perche + 0.1 * assise, m.z);
       m.oiseau.rotation.set(0, m.cap, m.pique + 0.12 * perche, 'YXZ');
     }
   }

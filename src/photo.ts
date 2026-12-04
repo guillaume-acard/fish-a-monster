@@ -73,8 +73,13 @@ export const ANIMAUX: Animal[] = [
   { id: 'luciole', nom: 'Lucioles', icone: '✨', prime: 35, indice: 'La nuit, elles dansent autour des buissons.' },
   { id: 'perroquet', nom: 'Perroquet', icone: '🦜', prime: 40, indice: 'Perché au sommet d’un cocotier. Il change d’arbre de temps en temps.' },
   { id: 'pelican', nom: 'Pélican', icone: '🦤', prime: 50, indice: 'Il passe de temps en temps, se pose sur un rocher ou plonge sur un banc.' },
+  { id: 'pieuvre', nom: 'Pieuvre géante', icone: '🐙', prime: 400, indice: 'En haute mer, très loin au large : elle monte parfois à la surface. Ne t’approche pas trop, elle plongerait.' },
   { id: 'tortue', nom: 'Tortue de mer', icone: '🐢', prime: 60, indice: 'Autour des îlots de sable du large. La nuit, elle monte sur la plage.' },
   { id: 'meduse', nom: 'Méduse', icone: '🪼', prime: 60, indice: 'Au large, elles remontent parfois sous la surface.' },
+  { id: 'macareux', nom: 'Macareux', icone: '🐧', prime: 120, indice: 'En bande sur les corniches des grands rochers de la haute mer, là où seul le chalutier mène.' },
+  { id: 'iguane', nom: 'Iguane marin', icone: '🦖', prime: 150, indice: 'Le jour, il se chauffe au soleil sur les rochers des îles lointaines.' },
+  { id: 'crabe-cocotier', nom: 'Crabe de cocotier', icone: '🦀', prime: 180, indice: 'Sur les îles de sable de la haute mer : il grimpe aux palmiers à la tombée du jour, et toute la nuit.' },
+  { id: 'singe', nom: 'Petit singe', icone: '🐒', prime: 250, indice: 'Dans les palmiers d’une seule île lointaine. Il file derrière le tronc dès qu’on le vise : sois rapide, ou attends qu’il risque un œil.' },
   { id: 'dauphin', nom: 'Dauphin', icone: '🐬', prime: 90, indice: 'Ils viennent jouer à l’étrave des bateaux, en mer. Il faut les saisir en plein saut !' },
 ];
 
@@ -302,19 +307,19 @@ export function texteDefaut(defaut: Defaut): string {
 export const etoilesEnTexte = (n: number) => '★'.repeat(n) + '☆'.repeat(Math.max(0, 3 - n));
 
 /**
- * Range une photo réussie dans l'album si elle est meilleure que celle qu'on avait de cet animal. Chaque étoile
- * gagnée paie la prime de l'animal. Renvoie les pièces gagnées (0 si l'album avait déjà aussi bien), et si
- * c'est la première photo de cet animal.
+ * Range une photo réussie dans l'album si elle vaut au moins celle qu'on avait de cet animal : à étoiles égales, la
+ * dernière prise remplace l'ancienne (`rangee`). Chaque étoile gagnée paie la prime de l'animal. Renvoie les pièces
+ * gagnées (0 si l'album avait déjà aussi bien), si c'est la première photo de cet animal, et si elle est meilleure.
  */
-export function rangerPhoto(partie: Partie, animal: Animal, etoiles: number): { gain: number; premiere: boolean; mieux: boolean } {
+export function rangerPhoto(partie: Partie, animal: Animal, etoiles: number): { gain: number; premiere: boolean; mieux: boolean; rangee: boolean } {
   const avant = partie.photos[animal.id];
   const deja = avant?.etoiles ?? 0;
   partie.stats.photos++;
-  if (etoiles <= deja) return { gain: 0, premiere: false, mieux: false };
+  if (etoiles < deja) return { gain: 0, premiere: false, mieux: false, rangee: false };
   partie.photos[animal.id] = { etoiles, jour: partie.jour };
   const gain = animal.prime * (etoiles - deja);
   partie.argent += gain;
-  return { gain, premiere: !avant, mieux: true };
+  return { gain, premiere: !avant, mieux: etoiles > deja, rangee: true };
 }
 
 /** Le champ de vision normal du jeu, et celui du mode photo sans zoom (en degrés). */

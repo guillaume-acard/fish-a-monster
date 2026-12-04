@@ -6,7 +6,10 @@ export const RAYON_RIVAGE = 60;
 /** Distances à l'île (mesurées comme ci-dessus) qui séparent les zones de pêche. */
 export const BORD_MAX = 110;
 export const LARGE_MAX = 260;
-export const MONDE_MAX = 450;
+/** (La haute mer va loin : jusqu'aux abords de la grande île du sud, sans pouvoir y accoster.) */
+export const MONDE_MAX = 720;
+/** Sans phare pour retrouver sa route, aucun bateau ne s'aventure au-delà : le grand large commence ici. */
+export const GRAND_LARGE = 450;
 
 /** Le second lobe de l'île, derrière la colline du départ : un cercle, soudé au premier par un isthme de sable. */
 export const LOBE2 = { x: 12, z: -83, rayon: 44 };
@@ -24,6 +27,8 @@ export interface Ilot {
   z: number;
   rayon: number;
   rocheux: boolean;
+  /** Une île de la haute mer, loin de tout : seul un grand bateau y mène (on n'y cache pas de trésor). */
+  lointain?: boolean;
 }
 
 export const ILOTS: Ilot[] = [
@@ -34,6 +39,16 @@ export const ILOTS: Ilot[] = [
   { x: 195, z: -20, rayon: 12, rocheux: true },
   { x: 150, z: -165, rayon: 14, rocheux: false },
   { x: -40, z: -245, rayon: 13, rocheux: true },
+  // La haute mer : des îles de sable plus grandes, et d'énormes rochers dressés hors de l'eau.
+  { x: 250, z: 400, rayon: 30, rocheux: false, lointain: true },
+  { x: -70, z: 560, rayon: 24, rocheux: true, lointain: true },
+  { x: -430, z: 250, rayon: 33, rocheux: false, lointain: true },
+  { x: 500, z: 70, rayon: 26, rocheux: true, lointain: true },
+  { x: -340, z: -420, rayon: 27, rocheux: true, lointain: true },
+  { x: 350, z: -410, rayon: 32, rocheux: false, lointain: true },
+  { x: -570, z: -110, rayon: 22, rocheux: true, lointain: true },
+  { x: 60, z: -590, rayon: 28, rocheux: false, lointain: true },
+  { x: 420, z: 520, rayon: 22, rocheux: true, lointain: true },
 ];
 
 /**

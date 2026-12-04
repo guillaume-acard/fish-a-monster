@@ -3,9 +3,9 @@ import * as THREE from 'three';
 import donnees from './data/boats.json';
 import type { Zone } from './fish';
 import type { Entrees } from './input';
-import { MAT_PEINT_DOUBLE, assembler, boite, boule, cylindre, piece, teinter } from './outils3d';
-import { TEMPETE, VENT, abriHoule, houleTempete } from './vent';
-import { BORD_MAX, ILE, LARGE_MAX, MONDE_MAX, PONTON, PONTONS, RAYON_RIVAGE, distanceIle, eloignement, estMarchable, surPonton, versLeLarge } from './world';
+import { MAT_COQUE_BORDEE, MAT_COQUE_LISSE, MAT_PEINT_DOUBLE, assembler, boite, boule, cylindre, piece, teinter } from './outils3d';
+import { TEMPETE, VENT, abriHoule, forceHoule, houleTempete } from './vent';
+import { BORD_MAX, GRAND_LARGE, ILE, LARGE_MAX, MONDE_MAX, PONTON, PONTONS, RAYON_RIVAGE, distanceIle, eloignement, estMarchable, surPonton, versLeLarge } from './world';
 
 /** Distance au rivage (en plus de la demi-longueur du bateau) jusqu'à laquelle on peut descendre sur la plage. */
 const PORTEE_PLAGE = 5;
@@ -347,7 +347,8 @@ export function construireBateau(modele: ModeleBateau): BateauConstruit {
   }
 
   // Recto verso : l'intérieur du bordage se voit aussi (sinon on verrait à travers la coque).
-  g.add(assembler(p, MAT_PEINT_DOUBLE));
+  // (Le canot et le chalutier sont en bois, bordés à clin ; le kayak et le bateau à moteur ont une coque lisse.)
+  g.add(assembler(p, id === 'canot' || id === 'chalutier' ? MAT_COQUE_BORDEE : MAT_COQUE_LISSE));
   return { groupe: g, poste, rames, volant, pagaie };
 }
 
@@ -388,6 +389,11 @@ export class Bateau {
     this.amarrer();
   }
 
+  /** Panne sèche : le moteur ne répond plus (le bateau court sur son erre, puis s'arrête). */
+  enPanne = false;
+  /** Part de vitesse en plus que donne son moteur (voir essence.ts : les moteurs plus puissants du vendeur). */
+  bonusMoteur = 0;
+
   amarrer(): void {
     const place = AMARRES[this.modele.id] ?? { x: PONTON.x - 6, z: 70, angle: 0 };
     this.x = place.x;
@@ -411,7 +417,8 @@ export class Bateau {
   }
 
   get distanceMax(): number {
-    return this.modele.zone === 'hauteMer' ? MONDE_MAX : this.modele.zone === 'large' ? LARGE_MAX - 4 : BORD_MAX - 4;
+    // (Le grand large, au-delà de la haute mer d'autrefois, ne s'ouvre qu'une fois le phare bâti.)
+    return this.modele.zone === 'hauteMer' ? (ILE.phare ? MONDE_MAX : GRAND_LARGE) : this.modele.zone === 'large' ? LARGE_MAX - 4 : BORD_MAX - 4;
   }
 
   /**
@@ -459,9 +466,9 @@ export class Bateau {
    * et si le bateau a buté contre sa limite de zone.
    */
   piloter(dt: number, entrees: Entrees): { rotation: number; limite: boolean } {
-    const avant = (entrees.bas('KeyW', 'ArrowUp') ? 1 : 0) - (entrees.bas('KeyS', 'ArrowDown') ? 0.4 : 0);
+    const avant = this.enPanne ? 0 : (entrees.bas('KeyW', 'ArrowUp') ? 1 : 0) - (entrees.bas('KeyS', 'ArrowDown') ? 0.4 : 0);
     const cote = (entrees.bas('KeyD', 'ArrowRight') ? 1 : 0) - (entrees.bas('KeyA', 'ArrowLeft') ? 1 : 0);
-    this.vitesse += (avant * this.modele.vitesse * (1 + REGLAGES_BATEAUX.bonusVitesse) - this.vitesse) * Math.min(1, dt * 1.3);
+    this.vitesse += (avant * this.modele.vitesse * (1 + REGLAGES_BATEAUX.bonusVitesse) * (1 + this.bonusMoteur) - this.vitesse) * Math.min(1, dt * 1.3);
     const maniabilite = Math.min(1, Math.abs(this.vitesse) / 3) * Math.sign(this.vitesse);
     const rotation = -cote * dt * 1.3 * maniabilite;
     this.angle += rotation;
@@ -508,7 +515,40 @@ export class Bateau {
   /** Inclinaison dans les virages. */
   private gite = 0;
 
-  /** Où peut-on descendre ? Sur le ponton ou sur la plage s'ils sont assez proches. */
+  /**
+   * La cabine est-elle juste devant le pêcheur, quand il regarde dans cette direction (`lacet` de la caméra) ?
+   * Sur le chalutier, on pêche du pont arrière : vers l'avant, on ne verrait que le mur de la cabine.
+   */
+  cabineDevant(lacet: number): boolean {
+    if (this.modele.id !== 'chalutier') return false;
+    const L = this.modele.longueur;
+    const l = this.modele.largeur;
+    // Le regard, dans le repère du bateau (x vers tribord… peu importe le côté : la cabine est au milieu ; z vers l'avant).
+    const rx = -Math.sin(lacet);
+    const rz = -Math.cos(lacet);
+    const dx = rx * Math.cos(this.angle) - rz * Math.sin(this.angle);
+    const dz = rx * Math.sin(this.angle) + rz * Math.cos(this.angle);
+    if (dz <= 0.05) return false;
+    // Où ce regard croise le mur arrière de la cabine (elle est centrée à 0,15 L, profonde de 0,26 L, large de 0,62 l).
+    const mur = 0.15 * L - 0.13 * L;
+    const t = (mur - this.poste.z) / dz;
+    return Math.abs(this.poste.x + dx * t) < l * 0.31 + 0.35;
+  }
+
+  /** Un bateau trop gros pour s'échouer sur le sable : le chalutier ne débarque son équipage qu'à un ponton. */
+  get pontonOblige(): boolean {
+    return this.modele.id === 'chalutier';
+  }
+
+  /** Est-il devant une plage où il ne peut pas débarquer, faute de ponton ? (Pour le dire au joueur.) */
+  get refuseParLaPlage(): boolean {
+    return this.pontonOblige && !this.pointDeDescente() && !!this.pointSurLaPlage();
+  }
+
+  /**
+   * Où peut-on descendre ? Sur le ponton ou sur la plage s'ils sont assez proches. (Le plus gros bateau a trop de
+   * tirant d'eau pour la plage : pour lui, seulement le ponton.)
+   */
   pointDeDescente(): { x: number; z: number } | null {
     const portee = 3.5 + Math.max(this.modele.longueur, this.modele.largeur) / 2;
     for (const ponton of PONTONS) {
@@ -516,7 +556,11 @@ export class Bateau {
       const pz = Math.min(Math.max(ponton.z1, ponton.z2) - 1, Math.max(Math.min(ponton.z1, ponton.z2) + 1, this.z));
       if (Math.hypot(this.x - px, this.z - pz) < portee) return { x: px, z: pz };
     }
-    // Sinon, la plage la plus proche (celle de l'île ou d'un îlot de sable) : on avance droit vers la terre.
+    return this.pontonOblige ? null : this.pointSurLaPlage();
+  }
+
+  /** La plage la plus proche (celle de l'île ou d'un îlot de sable), si elle est à portée : on avance droit vers la terre. */
+  private pointSurLaPlage(): { x: number; z: number } | null {
     const d = distanceIle(this.x, this.z);
     if (d < RAYON_RIVAGE + PORTEE_PLAGE + this.modele.longueur / 2) {
       const large = versLeLarge(this.x, this.z);
@@ -563,12 +607,12 @@ export class Bateau {
     }
     if (this.volant) this.volant.rotation.z = this.volantRepos - this.braquage * 1.4;
     const allure = Math.abs(this.vitesse) / this.modele.vitesse;
-    // Dans la tempête, il monte et descend avec la grosse houle, et suit la pente des vagues (nez en l'air dans
-    // la montée, piqué dans la descente, et il roule d'un bord sur l'autre).
+    // Dans la tempête, et au large, il monte et descend avec la grosse houle, et suit la pente des vagues (nez en
+    // l'air dans la montée, piqué dans la descente, et il roule d'un bord sur l'autre).
     let houle = 0;
     let tangage = 0;
     let roulis = 0;
-    if (TEMPETE.force > 0.001) {
+    if (forceHoule(this.x, this.z) > 0.001) {
       const abri = abriHoule(distanceIle(this.x, this.z) - RAYON_RIVAGE);
       if (abri > 0) {
         const fx = Math.sin(this.angle);

@@ -1,9 +1,10 @@
 // Les passants : ils se promènent sur la plage, d'un point au hasard à un autre.
 import * as THREE from 'three';
-import { animerMarche, creerPersonnage, poserMain, vaciller, type Personnage } from './player';
-import { BATIMENTS, OBSTACLES, distanceIle, estMarchable, formeIle, hauteurPlancher, hauteurTerrain, surPonton, versLeLarge, type Frappeur } from './world';
+import { animerMarche, creerPersonnage, garnirCanne, poserMain, vaciller, type Personnage } from './player';
+import { BATIMENTS, OBSTACLES, RAYON_RIVAGE, distanceIle, estMarchable, formeIle, hauteurPlancher, hauteurTerrain, surPonton, versLeLarge, type Frappeur } from './world';
 import { MAT_PEINT_DOUBLE, assembler, boite, boule, cylindre, piece } from './outils3d';
-import { battreAiles, creerMouette } from './fishmodel';
+import { battreAiles, creerMouette, creerPoisson } from './fishmodel';
+import { aspectCanne } from './rodmodel';
 import type { Tenue } from './player';
 
 interface Passant {
@@ -16,6 +17,9 @@ interface Passant {
   pause: number;
   phase: number;
   elan: number;
+  /** Chemin parcouru depuis la dernière empreinte, et le pied qui vient de se poser. */
+  chemin: number;
+  piedGauche: boolean;
   /** Vitesse actuelle, pour taper dans les ballons. */
   vx: number;
   vz: number;
@@ -64,6 +68,8 @@ function pointSurLaPlage(): { x: number; z: number } {
 
 export class Passants {
   private liste: Passant[] = [];
+  /** Appelé chaque fois qu'un passant pose un pied (pour laisser une empreinte dans le sable). */
+  surPas: ((x: number, z: number, angle: number, gauche: boolean) => void) | null = null;
 
   constructor(scene: THREE.Scene, nombre = 8) {
     for (let i = 0; i < nombre; i++) {
@@ -91,6 +97,8 @@ export class Passants {
         vitesse: 1.4 + Math.random() * 1.2,
         pause: Math.random() * 3,
         phase: Math.random() * 6,
+        chemin: Math.random() * 0.6,
+        piedGauche: false,
         elan: 0,
         vx: 0,
         vz: 0,
@@ -201,6 +209,15 @@ export class Passants {
           ecart = Math.atan2(Math.sin(ecart), Math.cos(ecart));
           p.perso.groupe.rotation.y += ecart * Math.min(1, dt * 6);
           p.phase += dt * p.vitesse * 2.6;
+          // Une empreinte tous les 60 cm environ, un pied après l'autre.
+          p.chemin += p.vitesse * dt;
+          if (p.chemin > 0.62) {
+            p.chemin = 0;
+            p.piedGauche = !p.piedGauche;
+            const sens = p.perso.groupe.rotation.y;
+            const cote = p.piedGauche ? 0.1 : -0.1;
+            this.surPas?.(p.x + Math.cos(sens) * cote, p.z - Math.sin(sens) * cote, sens, p.piedGauche);
+          }
         }
       }
       p.vx = dt > 0 ? (p.x - avantX) / dt : 0;
@@ -717,4 +734,345 @@ export class Voilier {
       this.attente = 50 + Math.random() * 110;
     }
   }
+}
+
+// ---------- Le pêcheur du bord ----------
+
+type EtatPecheur = 'marche' | 'lance' | 'peche' | 'ferre' | 'remonte';
+
+/** Il longe l'eau à cette distance du milieu de l'île (les pieds au sec, à trois pas de la mer). */
+const RIVE_PECHEUR = RAYON_RIVAGE - 3.2;
+/** Son coin : quand il pêche, personne d'autre ne lance à moins de cette distance. */
+const COIN_PECHEUR = 10;
+/** Et lui ne s'installe pas à moins de cette distance du joueur. */
+const RESPECT_PECHEUR = 16;
+const POINTS_LIGNE = 12;
+const _pointe = new THREE.Vector3();
+const _pend = new THREE.Vector3();
+
+/**
+ * Un vieux pêcheur qui fait le tour de l'île par la plage, canne en main. De temps en temps il s'arrête, lance sa
+ * ligne, attend, ferre parfois un petit poisson, puis reprend sa promenade. Il tient à son coin : si le joueur veut
+ * lancer trop près de lui, il lui fait signe d'aller plus loin (voir `garde` et `chasser`). Et il a la même
+ * politesse : il ne s'installe jamais à côté du joueur.
+ */
+export class PecheurDuBord {
+  private perso: Personnage;
+  private canne = new THREE.Group();
+  private longueurCanne: number;
+  private ligne: THREE.Line;
+  private bouchon: THREE.Mesh;
+  private prise: THREE.Group;
+  private etat: EtatPecheur = 'marche';
+  private x = 0;
+  private z = 0;
+  /** Dans quel sens il fait le tour de l'île (1 ou -1). */
+  private sens = Math.random() < 0.5 ? 1 : -1;
+  /** De combien il s'écarte de l'eau pour contourner un rocher, un parasol… */
+  private retrait = 0;
+  private bloque = 0;
+  /** Secondes avant d'avoir envie de pêcher. */
+  private envie = 8 + Math.random() * 14;
+  private chrono = 0;
+  private duree = 1;
+  private phase = Math.random() * 6;
+  private elan = 0;
+  private chemin = 0;
+  private piedGauche = false;
+  private temps = 0;
+  /** Il fait signe au joueur de s'en aller (secondes restantes). */
+  private chasse = 0;
+  private aPris = false;
+  private remous = 0;
+  /** Où il a lancé, et où est le bouchon en ce moment. */
+  private cible = new THREE.Vector3();
+  private flotteur = new THREE.Vector3();
+  private depart = new THREE.Vector3();
+  private jx = 0;
+  private jz = 0;
+  /** Appelé chaque fois qu'il pose un pied (pour laisser une empreinte dans le sable). */
+  surPas: ((x: number, z: number, angle: number, gauche: boolean) => void) | null = null;
+  /** Son bouchon touche l'eau, ou un poisson s'y débat. */
+  surPlouf: ((x: number, z: number, force: number) => void) | null = null;
+
+  constructor(scene: THREE.Scene) {
+    this.perso = creerPersonnage({ peau: 0xd9a066, haut: 0xd8cfb4, motif: 'carreaux', bas: 0x6b5b45, cheveux: 0xb8b8b8, chaussures: 0x3d5a3a, chapeau: 0x8a9a5b, gilet: 0x5f7a3a, moustache: 0xc9c9c9 });
+    // La canne, dans la main droite (comme celle du joueur).
+    garnirCanne(this.canne, 4, 1);
+    this.longueurCanne = 1.9 * aspectCanne(4).longueur;
+    this.canne.position.set(0, -0.3, 0.05);
+    this.canne.rotation.x = 2.3;
+    this.perso.coudeD.add(this.canne);
+    scene.add(this.perso.groupe);
+    // La ligne, le bouchon rouge et blanc, et le petit poisson qu'il sort parfois.
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(POINTS_LIGNE * 3), 3));
+    this.ligne = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xf4f4f4, transparent: true, opacity: 0.7 }));
+    this.ligne.frustumCulled = false;
+    this.ligne.visible = false;
+    this.bouchon = assembler([boule(0xe63946, 0.07, 0, 0.035, 0), boule(0xffffff, 0.068, 0, -0.02, 0), cylindre(0x222222, 0.008, 0.14, 0, 0.12, 0)]);
+    this.bouchon.visible = false;
+    this.prise = creerPoisson('sardine');
+    this.prise.scale.setScalar(0.3);
+    this.prise.visible = false;
+    scene.add(this.ligne, this.bouchon, this.prise);
+    // Il part d'un endroit dégagé de la plage.
+    for (let essai = 0; essai < 300; essai++) {
+      const angle = Math.random() * Math.PI * 2;
+      const d = RIVE_PECHEUR * formeIle(angle);
+      this.x = Math.sin(angle) * d;
+      this.z = Math.cos(angle) * d;
+      if (this.libre(this.x, this.z) && Math.abs(distanceIle(this.x, this.z) - RIVE_PECHEUR) < 1.5) break;
+    }
+    const large = versLeLarge(this.x, this.z);
+    this.perso.groupe.rotation.y = Math.atan2(-large.z * this.sens, large.x * this.sens);
+    this.perso.groupe.position.set(this.x, hauteurTerrain(this.x, this.z), this.z);
+  }
+
+  /** Où il se trouve (ses pieds). */
+  get position(): THREE.Vector3 {
+    return this.perso.groupe.position;
+  }
+
+  /** Est-il en train de pêcher ? */
+  get enPeche(): boolean {
+    return this.etat !== 'marche';
+  }
+
+  /** Le joueur veut pêcher ici : est-ce trop près du pêcheur installé ? */
+  garde(x: number, z: number): boolean {
+    return this.enPeche && Math.hypot(x - this.x, z - this.z) < COIN_PECHEUR;
+  }
+
+  /** Il fait signe au joueur d'aller plus loin. */
+  chasser(): void {
+    this.chasse = 2.8;
+  }
+
+  /** Peut-il poser le pied ici ? (Du sable sec, ni ponton, ni maison, ni rocher.) */
+  private libre(x: number, z: number): boolean {
+    if (!estMarchable(x, z) || hauteurTerrain(x, z) < 0.03 || hauteurPlancher(x, z) !== null || surPonton(x, z, 1.2)) return false;
+    if (!BATIMENTS.every((b) => Math.hypot(x - b.x, z - b.z) > b.rayon + 1)) return false;
+    return OBSTACLES.every((o) => Math.hypot(x - o.x, z - o.z) > o.rayon + 0.45);
+  }
+
+  /** Un pas de plus le long du rivage. Renvoie s'il a avancé. */
+  private avancer(dt: number): boolean {
+    const vitesse = 1.25;
+    const large = versLeLarge(this.x, this.z);
+    const tx = -large.z * this.sens;
+    const tz = large.x * this.sens;
+    // Il regarde un peu devant lui : si le bord de l'eau est encombré, il s'en écarte vers la plage, puis y revient.
+    const devantX = this.x + tx * 1.3;
+    const devantZ = this.z + tz * 1.3;
+    const ecartDevant = RIVE_PECHEUR - distanceIle(devantX, devantZ);
+    const degage = this.libre(devantX + large.x * ecartDevant, devantZ + large.z * ecartDevant);
+    this.retrait = Math.min(11, Math.max(0, this.retrait + (degage ? -0.7 : 1.5) * dt));
+    let nx = this.x + tx * vitesse * dt;
+    let nz = this.z + tz * vitesse * dt;
+    // (Il suit le contour de l'île : on le ramène à sa distance du rivage.)
+    const voulu = RIVE_PECHEUR - this.retrait - distanceIle(nx, nz);
+    const pas = Math.max(-vitesse * dt, Math.min(vitesse * dt, voulu));
+    nx += large.x * pas;
+    nz += large.z * pas;
+    if (!this.libre(nx, nz)) {
+      // Coincé : il attend un instant (le temps de s'écarter davantage), puis fait demi-tour.
+      this.bloque += dt;
+      if (this.bloque > 2.2) {
+        this.bloque = 0;
+        this.sens = -this.sens;
+      }
+      return false;
+    }
+    this.bloque = Math.max(0, this.bloque - dt * 0.5);
+    this.x = nx;
+    this.z = nz;
+    let ecart = Math.atan2(tx, tz) - this.perso.groupe.rotation.y;
+    ecart = Math.atan2(Math.sin(ecart), Math.cos(ecart));
+    this.perso.groupe.rotation.y += ecart * Math.min(1, dt * 5);
+    this.phase += dt * vitesse * 2.6;
+    this.chemin += vitesse * dt;
+    if (this.chemin > 0.62) {
+      this.chemin = 0;
+      this.piedGauche = !this.piedGauche;
+      const sensPas = this.perso.groupe.rotation.y;
+      const cote = this.piedGauche ? 0.1 : -0.1;
+      this.surPas?.(this.x + Math.cos(sensPas) * cote, this.z - Math.sin(sensPas) * cote, sensPas, this.piedGauche);
+    }
+    return true;
+  }
+
+  /** `jx`, `jz` : où est le joueur (ou son bateau). */
+  maj(dt: number, jx: number, jz: number): void {
+    this.temps += dt;
+    this.jx = jx;
+    this.jz = jz;
+    this.chasse = Math.max(0, this.chasse - dt);
+    this.chrono += dt;
+    const p = this.perso;
+    const g = p.groupe;
+    const large = versLeLarge(this.x, this.z);
+    const joueurLoin = Math.hypot(jx - this.x, jz - this.z);
+    let marche = false;
+    /** La canne levée (0 : tendue vers l'eau, 1 : en plein combat). */
+    let combat = 0;
+    let mou = 0.35;
+
+    if (this.etat === 'marche') {
+      marche = this.avancer(dt);
+      this.envie -= dt;
+      if (this.envie <= 0) {
+        // Un coin lui plaît-il ? Il faut de l'eau devant, la plage dégagée… et que le joueur ne soit pas juste là.
+        const portee = 8 + Math.random() * 4;
+        const bx = this.x + large.x * (portee + this.retrait);
+        const bz = this.z + large.z * (portee + this.retrait);
+        if (joueurLoin > RESPECT_PECHEUR && this.retrait < 0.4 && hauteurTerrain(bx, bz) < -0.35 && !surPonton(bx, bz, 2.5)) {
+          this.cible.set(bx, 0.02, bz);
+          this.etat = 'lance';
+          this.chrono = 0;
+          marche = false;
+        } else this.envie = 2 + Math.random() * 3;
+      }
+    } else {
+      // Arrêté, il fait face à la mer (et se tourne à demi vers le joueur quand il lui fait signe).
+      let cap = Math.atan2(large.x, large.z);
+      let regard = 0;
+      if (this.chasse > 0) {
+        let vers = Math.atan2(jx - this.x, jz - this.z) - cap;
+        vers = Math.atan2(Math.sin(vers), Math.cos(vers));
+        const corps = Math.max(-0.8, Math.min(0.8, vers * 0.5));
+        cap += corps;
+        regard = Math.max(-1, Math.min(1, vers - corps));
+      }
+      let ecart = cap - g.rotation.y;
+      ecart = Math.atan2(Math.sin(ecart), Math.cos(ecart));
+      g.rotation.y += ecart * Math.min(1, dt * 5);
+      this.regard += (regard - this.regard) * Math.min(1, dt * 6);
+    }
+
+    this.elan += ((marche ? 1 : 0) - this.elan) * Math.min(1, dt * 8);
+    animerMarche(p, this.phase, this.elan * 0.7, 0, this.temps);
+    g.rotation.set(0, g.rotation.y, 0);
+    g.position.set(this.x, hauteurTerrain(this.x, this.z), this.z);
+    // La canne en main : le bras plié, le poing fermé dessus.
+    p.brasD.rotation.x = -0.6;
+    p.coudeD.rotation.x = -0.7;
+    poserMain(p.mainD, 0.95);
+
+    let lever = 0;
+    if (this.etat === 'lance') {
+      // Le lancer : il arme la canne par-dessus l'épaule, puis la fouette vers la mer ; le bouchon part en cloche.
+      const u = Math.min(1, this.chrono / 1.6);
+      lever = u < 0.4 ? u / 0.4 : 1 - Math.min(1, (u - 0.4) / 0.16);
+      p.brasD.rotation.x = -0.75 - 1.7 * lever;
+      p.coudeD.rotation.x = -0.75 - 0.3 * lever;
+      mou = 0.08;
+    } else if (this.etat === 'peche') {
+      if (this.chrono >= this.duree) {
+        // Ça mord (un peu plus d'une fois sur deux)… ou il en a assez et remonte sa ligne.
+        this.aPris = Math.random() < 0.55;
+        this.etat = this.aPris ? 'ferre' : 'remonte';
+        this.chrono = 0;
+        this.remous = 0;
+        this.depart.copy(this.flotteur);
+        if (this.aPris) this.surPlouf?.(this.cible.x, this.cible.z, 1);
+      }
+    } else if (this.etat === 'ferre') {
+      combat = 1;
+      mou = 0.02;
+      this.remous -= dt;
+      if (this.remous <= 0) {
+        this.remous = 0.5 + Math.random() * 0.5;
+        this.surPlouf?.(this.flotteur.x, this.flotteur.z, 0.7);
+      }
+      if (this.chrono >= 2.8) {
+        this.etat = 'remonte';
+        this.chrono = 0;
+        this.depart.copy(this.flotteur);
+      }
+    } else if (this.etat === 'remonte') {
+      combat = 0.75;
+      mou = 0.04;
+      if (this.chrono >= (this.aPris ? 3.2 : 1.5)) {
+        // Il range sa ligne et reprend sa promenade.
+        this.etat = 'marche';
+        this.envie = 22 + Math.random() * 30;
+        this.ligne.visible = this.bouchon.visible = this.prise.visible = false;
+        this.aPris = false;
+      }
+    }
+    if (this.etat === 'peche' || this.etat === 'ferre' || this.etat === 'remonte') {
+      // La canne tendue vers l'eau, la main gauche qui la soutient ; en plein combat, il la lève et elle tremble.
+      const tremble = combat * 0.05 * Math.sin(this.temps * 9);
+      p.brasD.rotation.x = -0.7 - 0.3 * combat + tremble;
+      p.coudeD.rotation.x = -0.75 - 0.15 * combat;
+      p.brasG.rotation.set(-0.75 - 0.25 * combat + tremble, 0, 0.3);
+      p.coudeG.rotation.x = -0.9;
+      poserMain(p.mainG, 0.8);
+    }
+    if (this.chasse > 0 && this.etat !== 'marche') {
+      // « Allez, ouste ! » : le bras gauche tendu vers l'intrus, la main ouverte qui le chasse du revers.
+      const geste = Math.min(1, this.chasse * 2) * Math.min(1, (2.8 - this.chasse) * 4);
+      const revers = Math.sin(this.temps * 11);
+      p.brasG.rotation.set(-1.25 * geste + p.brasG.rotation.x * (1 - geste), 0, -0.35 * geste);
+      p.coudeG.rotation.set(-0.55 + revers * 0.45, 0, revers * 0.35 * geste);
+      poserMain(p.mainG, 0.05);
+      p.cou.rotation.y = this.regard;
+    }
+
+    // ----- La ligne, le bouchon et la prise -----
+    if (this.etat === 'marche') return;
+    g.updateMatrixWorld(true);
+    this.canne.localToWorld(_pointe.set(0, -0.2 + this.longueurCanne, 0));
+    let montre = true;
+    if (this.etat === 'lance') {
+      const u = Math.min(1, this.chrono / 1.6);
+      const v = (u - 0.5) / 0.5;
+      montre = v > 0;
+      if (montre) {
+        this.flotteur.lerpVectors(_pointe, this.cible, v);
+        this.flotteur.y += 2.3 * Math.sin(Math.PI * v) * (1 - 0.25 * v);
+      }
+      if (u >= 1) {
+        this.surPlouf?.(this.cible.x, this.cible.z, 1);
+        this.etat = 'peche';
+        this.chrono = 0;
+        this.duree = 16 + Math.random() * 18;
+      }
+    } else if (this.etat === 'peche') {
+      this.flotteur.set(this.cible.x, 0.02 + Math.sin(this.temps * 2.1) * 0.02, this.cible.z);
+    } else if (this.etat === 'ferre') {
+      // Le poisson tire le bouchon sous l'eau et le promène.
+      const a = this.temps * 3.1;
+      this.flotteur.set(this.cible.x + Math.cos(a) * 0.5 + Math.sin(a * 2.3) * 0.2, -0.07 + Math.sin(this.temps * 13) * 0.03, this.cible.z + Math.sin(a) * 0.5);
+    } else {
+      // Il relève la canne : le bouchon sort de l'eau et vient pendre au bout de la ligne (avec le poisson, s'il y en a un).
+      const u = Math.min(1, this.chrono / 1.3);
+      const k = u * u * (3 - 2 * u);
+      _pend.copy(_pointe);
+      _pend.y -= 0.95;
+      _pend.x += Math.sin(this.temps * 2.4) * 0.05 * k;
+      this.flotteur.lerpVectors(this.depart, _pend, k);
+    }
+    this.bouchon.visible = this.ligne.visible = montre;
+    this.bouchon.position.copy(this.flotteur);
+    this.prise.visible = this.aPris && this.etat === 'remonte' && this.flotteur.y > 0.05;
+    if (this.prise.visible) {
+      // (Pendu par la bouche, il frétille encore.)
+      this.prise.position.set(this.flotteur.x, this.flotteur.y - 0.2, this.flotteur.z);
+      this.prise.rotation.set(0, g.rotation.y + Math.sin(this.temps * 14) * 0.5, Math.PI / 2);
+    }
+    if (montre) {
+      const pos = this.ligne.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < POINTS_LIGNE; i++) {
+        const s = i / (POINTS_LIGNE - 1);
+        const y = _pointe.y + (this.flotteur.y - _pointe.y) * s - mou * Math.sin(Math.PI * s);
+        pos.setXYZ(i, _pointe.x + (this.flotteur.x - _pointe.x) * s, Math.max(y, Math.min(this.flotteur.y, 0.01)), _pointe.z + (this.flotteur.z - _pointe.z) * s);
+      }
+      pos.needsUpdate = true;
+    }
+    void lever;
+  }
+
+  private regard = 0;
 }

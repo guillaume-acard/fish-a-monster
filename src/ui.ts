@@ -16,7 +16,7 @@ import {
 } from './connaissance';
 import { ESPECES, ORDRE_RARETES, RARETES, especeParId, formaterArgent, formaterPoids, tailleDe, type Espece } from './fish';
 
-type OngletInventaire = 'seau' | 'collection' | 'stats' | 'badges';
+export type OngletInventaire = 'seau' | 'collection' | 'stats' | 'badges';
 import { rendreBadges } from './badges';
 import { formaterLongueur, longueurAffichee } from './fishmodel';
 import { ANIMAUX } from './photo';
@@ -895,7 +895,9 @@ export class Interface {
     });
   }
 
-  montrerInventaire(partie: Partie, porte = 0, capacite = 1): void {
+  /** `onglet` : pour l'ouvrir directement à cette page (sinon, là où on l'avait laissé). */
+  montrerInventaire(partie: Partie, porte = 0, capacite = 1, onglet?: OngletInventaire): void {
+    if (onglet) this.ongletInventaire = onglet;
     this.brancherInventaire();
     this.dernierePartie = partie;
     this.dernierPoids = { porte, capacite };

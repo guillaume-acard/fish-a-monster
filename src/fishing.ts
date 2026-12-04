@@ -5,7 +5,7 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import type { Sons } from './audio';
 import type { Gouttes } from './effects';
-import { ORDRE_RARETES, forceDe, goutMouvement, prixDe, tirerPoids, tirerPoisson, type Espece } from './fish';
+import { ORDRE_RARETES, forceDe, goutMouvement, partDesProies, prixDe, tirerPoids, tirerPoisson, type Espece } from './fish';
 import { assouplir, battreAiles, creerPoisson, longueurAffichee, montrerEnPleineLumiere, type Souplesse } from './fishmodel';
 import { touchesMarche, type Entrees } from './input';
 import { PERTE, VITESSES_RAMENE, attirance, creerLeurre, leurreChoisi, qualiteNage, retirerLeurre, type Leurre } from './lures';
@@ -101,6 +101,22 @@ const REGLAGES = {
   /** …et jamais deux fois de suite : il faut au moins ce nombre de combats entre deux vols. */
   combatsEntreMouettes: 8,
   /**
+   * La pieuvre géante (en haute mer) : chance qu'elle vienne disputer un poisson d'au moins `poidsPieuvre` kg, et
+   * nombre de combats qu'elle laisse passer avant de revenir. Elle laisse `dureePieuvre` secondes pour lui reprendre
+   * le poisson : il faut tenir la ligne dans le vert `luttePieuvre` secondes en tout.
+   */
+  chancePieuvre: 0.1,
+  /**
+   * Appât de spécialiste et poisson de passage : il en vient d'autant moins que ses proies sont rares à cet endroit.
+   * Chance qu'il en vienne un : leur part parmi les poissons du coin × `attraitSpecialiste` (au moins `partMinSpecialiste`).
+   */
+  attraitSpecialiste: 4,
+  partMinSpecialiste: 0.1,
+  poidsPieuvre: 15,
+  combatsEntrePieuvres: 5,
+  dureePieuvre: 13,
+  luttePieuvre: 4.5,
+  /**
    * Ligne molle (tension sous la zone verte) : l'hameçon peut se décrocher. Chance par seconde quand la ligne
    * est complètement détendue, pour un poisson facile, plus `decrochageCoriace` pour le plus coriace.
    * C'est surtout après une fuite que ça arrive : il faut reprendre le moulinet sans traîner.
@@ -161,7 +177,7 @@ const REGLAGES = {
   tirageTropFort: 0.3,
 };
 
-import { TEMPETE, VENT, abriHoule, houleTempete, nomVent } from './vent';
+import { TEMPETE, VENT, abriHoule, forceHoule, houleTempete, nomVent } from './vent';
 
 export interface ContextePeche {
   scene: THREE.Scene;
@@ -182,6 +198,17 @@ export interface ContextePeche {
   surFin: () => void;
   /** Appelé quand le stock de leurres change (appât mangé, leurre perdu). */
   surEquipement: () => void;
+  /** Quelque chose bouche-t-il la vue dans cette direction ? (La cabine du chalutier : on ne lance pas dessus.) */
+  vueBouchee?: (lacet: number) => boolean;
+  /** Une légende de l'île va-t-elle mordre à cet endroit, avec ce leurre ? (Son espèce, ou null.) */
+  legende?: (x: number, z: number, leurre: string) => Espece | null;
+  /** La légende est sortie de l'eau : on le note, et on renvoie la prime versée. */
+  surLegende?: (id: string, poids: number) => number;
+  /**
+   * La pieuvre géante de la haute mer : est-elle libre de venir disputer un poisson ? Elle l'attrape (`attaquer`,
+   * là où il se débat, face au pêcheur), le suit, puis replonge (`lacher`) quand on le lui a repris ou qu'elle l'a mangé.
+   */
+  pieuvre?: { libre: () => boolean; attaquer: (x: number, z: number, versX: number, versZ: number) => void; suivre: (x: number, z: number) => void; lacher: () => void };
   /** Un poisson s'échappe : on le montre virer et filer (espèce, taille, où il est, où il regarde, ce qu'il fuit). */
   surFuite?: (id: string, echelle: number, x: number, y: number, z: number, cap: number, loinX: number, loinZ: number) => void;
 }
@@ -353,6 +380,8 @@ export class Peche {
   /** 0 = le bouchon est tout près, le poisson voit le pêcheur ; 1 = assez loin, il ne se méfie pas. */
   private discretion = 1;
   private remous: Remous | null = null;
+  /** Vrai quand on a déjà dit, pour ce lancer, que l'appât de spécialiste n'intéresse personne ici. */
+  private boudeDit = false;
 
   private espece: Espece | null = null;
   /** Le vrai poisson (d'un banc) qui s'approche ou qui est au bout de la ligne. */
@@ -394,6 +423,17 @@ export class Peche {
   private volPrevu = false;
   /** Le poids du poisson ferré, connu dès la touche (une mouette n'emporte pas un poisson trop lourd). */
   private poidsCombat: { espece: Espece; poids: number } | null = null;
+  /**
+   * La pieuvre géante : prévue ou non pour ce combat, puis accrochée au poisson. Sa prise (1 = elle tient bon,
+   * 0 = elle lâche) s'use tant qu'on garde la ligne dans le vert ; passé `tempsPieuvre`, elle dévore le poisson.
+   */
+  private kraken: 'non' | 'prevue' | 'tient' = 'non';
+  private prisePieuvre = 1;
+  private tempsPieuvre = 0;
+  private distancePieuvre = 0;
+  private combatsDepuisPieuvre = 99;
+  /** Une légende ne se rend pas : à bout de forces, elle repart de plus belle. Ce qu'il lui reste de sursauts. */
+  private sursauts = 0;
   /** Combats depuis le dernier vol de mouette (on commence comme si ça faisait longtemps). */
   private combatsDepuisMouette = 99;
   private vol: 'non' | 'pique' | 'pris' = 'non';
@@ -790,10 +830,18 @@ export class Peche {
    * et les plus rares si le lancer est bon, ont plus de chances. S'il n'y a vraiment personne,
    * un poisson isolé finit par passer (tiré au sort selon l'endroit).
    */
-  private choisirPoisson(): Espece {
+  private choisirPoisson(): Espece | null {
     const leurre = this.leurre;
     const animation = this.leurre.sansBouchon ? 1 : this.animation;
     const envie = (e: Espece) => attirance(leurre, e) * goutMouvement(e, animation);
+    // Une légende de l'île, dans son repaire, à son heure, devant son appât : c'est elle qui vient.
+    const legende = this.ctx.legende?.(this.cible.x, this.cible.z, leurre.id);
+    if (legende) {
+      this.individu = null;
+      const cap = Math.atan2(this.cible.x, this.cible.z) + (Math.random() - 0.5) * 2.4;
+      this.chasse = { x0: this.cible.x + Math.sin(cap) * 13, z0: this.cible.z + Math.cos(cap) * 13, detour: (Math.random() < 0.5 ? -1 : 1) * 2.4, facon: 0.9 };
+      return legende;
+    }
     const candidats = this.ctx.bancs.candidats(this.cible.x, this.cible.z, REGLAGES.rayonCapture);
     const poids = candidats.map(
       (c) =>
@@ -817,6 +865,22 @@ export class Peche {
       }
     }
     this.individu = null;
+    // (L'éloignement de l'île, pas d'un îlot : au pied d'un îlot du large, on pêche bien des poissons du large.)
+    const distanceRivage = eloignement(this.cible.x, this.cible.z) - RAYON_RIVAGE;
+    const heure = this.ctx.partie().heure;
+    // Un appât de spécialiste, là où aucune de ses proies ne vit : personne ne vient.
+    if (leurre.seulement) {
+      const part = partDesProies(zoneDe(this.cible.x, this.cible.z), distanceRivage, envie);
+      if (part <= 0 && !this.boudeDit) {
+        this.boudeDit = true;
+        this.ctx.ui.toast(`Rien ne bouge… Aucun des poissons qu’attire ton appât « ${leurre.nom} » ne vit par ici. Change d’appât (R) ou de coin.`, 'erreur', { image: vignetteLeurre(leurre.id) });
+      }
+      // (Là où ses proies sont rares, il en passe peu : l'appât les attire quatre fois mieux qu'un autre, pas plus.)
+      if (part <= 0 || Math.random() > Math.max(REGLAGES.partMinSpecialiste, part * REGLAGES.attraitSpecialiste)) {
+        this.chasse = null;
+        return null;
+      }
+    }
     {
       // Un poisson de passage : il arrive du large, d'une dizaine de mètres.
       const cap = Math.atan2(this.cible.x, this.cible.z) + (Math.random() - 0.5) * 2.4;
@@ -828,9 +892,6 @@ export class Peche {
         facon: Math.random(),
       };
     }
-    // (L'éloignement de l'île, pas d'un îlot : au pied d'un îlot du large, on pêche bien des poissons du large.)
-    const distanceRivage = eloignement(this.cible.x, this.cible.z) - RAYON_RIVAGE;
-    const heure = this.ctx.partie().heure;
     return tirerPoisson(zoneDe(this.cible.x, this.cible.z), this.chance, distanceRivage, (e) => envie(e) * activite(e, heure));
   }
 
@@ -886,6 +947,7 @@ export class Peche {
     this.aRamener = 0;
     this.vitesseRamene = 0;
     this.profondeurLeurre = -0.3;
+    this.boudeDit = false;
     this.dureeVol =0.45 + this.distanceLancer / 45;
     this.chrono = 0;
     this.etat = 'vol';
@@ -967,6 +1029,27 @@ export class Peche {
     this.volPrevu =
       this.poidsCombat.poids <= POIDS_MAX_MOUETTE && this.combatsDepuisMouette >= REGLAGES.combatsEntreMouettes && Math.random() < REGLAGES.chanceMouette;
     if (this.volPrevu) this.combatsDepuisMouette = 0;
+    // La pieuvre géante : en haute mer seulement, pour un beau poisson, et jamais deux combats de suite.
+    this.combatsDepuisPieuvre++;
+    this.kraken =
+      !ferre.legende &&
+      !this.volPrevu &&
+      this.poidsCombat.poids >= REGLAGES.poidsPieuvre &&
+      zoneDe(this.cible.x, this.cible.z) === 'hauteMer' &&
+      this.combatsDepuisPieuvre >= REGLAGES.combatsEntrePieuvres &&
+      !!this.ctx.pieuvre?.libre() &&
+      Math.random() < REGLAGES.chancePieuvre
+        ? 'prevue'
+        : 'non';
+    if (this.kraken === 'prevue') this.combatsDepuisPieuvre = 0;
+    this.sursauts = 0;
+    if (ferre.legende) {
+      // Une légende : ni mouette ni coup de tête chanceux, mais deux sursauts avant de se rendre.
+      this.sursauts = 2;
+      this.decrochageA = -1;
+      this.volPrevu = false;
+      ui.toast(`C’est elle ! ${ferre.nom} est au bout de ta ligne ! Tiens bon : elle ne se rendra pas facilement.`, 'succes', { icone: '👑' });
+    }
     this.etat = 'combat';
     this.ctx.sons.musiqueCombat(true);
     ui.alerte(null);
@@ -1002,6 +1085,13 @@ export class Peche {
     if (casse) sons.casse();
     else sons.echappe();
     sons.musiqueCombat(false);
+    if (this.kraken === 'tient') {
+      // Elle tenait le poisson : quoi qu'il soit arrivé à la ligne, c'est elle qui l'emporte.
+      this.ctx.pieuvre?.lacher();
+      if (this.proie) this.proie.visible = false;
+      if (!message.includes('pieuvre')) message = `${casse ? 'La ligne a cassé !' : 'L’hameçon a lâché !'} La pieuvre géante emporte ton ${this.espece?.nom.toLowerCase() ?? 'poisson'} au fond…`;
+    }
+    this.kraken = 'non';
     ui.toast(message, 'erreur');
     const stats = this.ctx.partie().stats;
     // (La mouette s'en va avec le poisson : on ne le voit plus pendre au bout de la ligne.)
@@ -1062,6 +1152,14 @@ export class Peche {
     this.poidsCombat = null;
     if (this.individu) this.ctx.bancs.retirer(this.individu);
     this.individu = null;
+    if (espece.legende) {
+      // On ne garde pas une légende : on la remet à l'eau, et le village verse une prime.
+      const prime = this.ctx.surLegende?.(espece.legende, poids) ?? 0;
+      partie.stats.prises++;
+      partie.stats.kilos += poids;
+      this.sortirDeLEau(espece, poids, prime, true, false, '👑 Une légende de l’île ! Tu la remets à l’eau avec respect, et le village te verse une prime. (Grimoire des légendes : touche G)');
+      return;
+    }
     const prix = prixDe(espece, poids);
     // On ne peut porter qu'un certain poids : si le sac est plein, le poisson est relâché.
     const sac = sacDe(partie);
@@ -1101,6 +1199,12 @@ export class Peche {
         { icone: '📖' },
       );
     }
+    this.sortirDeLEau(espece, poids, prix, nouveau, record, note);
+  }
+
+  /** Le combat est gagné : on hisse le poisson hors de l'eau, puis on présente la prise. */
+  private sortirDeLEau(espece: Espece, poids: number, prix: number, nouveau: boolean, record: boolean, note: string): void {
+    const { ui, sons } = this.ctx;
     ui.combat(null);
     ui.alerte(null);
     // D'abord, on le sort de l'eau : il pend un instant au bout de la ligne, sous la pointe de la canne.
@@ -1262,6 +1366,20 @@ export class Peche {
         this.distance += ((1.7 + 2 * coriace) * (1 + this.exces) * dt) / moulinet.frein;
       }
     }
+    // Une légende à bout de forces (ou presque à nos pieds) repart d'un coup, ses forces retrouvées.
+    if (this.sursauts > 0 && this.fuite <= 0 && this.tempsCombat > 4 && (this.energie < 0.15 || this.distance < this.distanceDepart * 0.22)) {
+      this.sursauts--;
+      this.energie = 0.8;
+      this.fuite = 2.4 + Math.random();
+      this.tempsFuite = 0;
+      this.cadence *= 0.35;
+      this.tirageCible = 0;
+      this.dureeTirage = 0;
+      sons.tire();
+      ui.alerte(this.sursauts > 0 ? 'Elle retrouve ses forces et repart ! Arrête de mouliner !' : 'Son dernier sursaut ! Arrête de mouliner !');
+      this.ctx.gouttes.gerbe(this.posBouchon.x, this.posBouchon.z, 1.6);
+      this.ctx.gouttes.emettre(this.posBouchon.x, this.posBouchon.y + 0.05, this.posBouchon.z, 40, 2.2);
+    }
     // Ligne molle : l'hameçon se dégage peu à peu, d'autant plus vite que la ligne est détendue et le poisson coriace.
     // Rien de soudain : la jauge clignote, et il suffit de retendre la ligne pour que l'hameçon se replante.
     if (this.tension < this.bas && this.tempsCombat > 1 && this.fuite <= 0) {
@@ -1275,6 +1393,17 @@ export class Peche {
     if (this.tension > REGLAGES.seuilUsure) {
       const trop = (this.tension - REGLAGES.seuilUsure) / (1 - REGLAGES.seuilUsure);
       if (Math.random() < dt * REGLAGES.usure * trop) usee = true;
+    }
+    if (this.kraken === 'tient') {
+      // Elle tire le poisson vers elle par à-coups : on ne le ramène plus d'un mètre tant qu'elle ne l'a pas lâché.
+      viseTension += 0.07 + 0.05 * Math.sin(this.tempsCombat * 6.5);
+      this.distancePieuvre = Math.min(distanceMax - 1.5, this.distancePieuvre + dt * 0.5);
+      this.distance = Math.max(this.distance, this.distancePieuvre);
+      this.chronoFuite = Math.max(this.chronoFuite, 1.5);
+      // (Le poisson, enlacé, ne donne plus ses propres coups de tête : c'est elle qu'on sent au bout de la ligne.)
+      this.tirageCible = 0;
+      this.dureeTirage = 0;
+      this.chronoTirage = Math.max(this.chronoTirage, 1.5);
     }
     this.tirage += (this.tirageCible - this.tirage) * (1 - Math.exp(-dt * 6));
     this.tension += (viseTension - this.tension) * (1 - Math.exp(-dt / REGLAGES.lissageTension));
@@ -1296,6 +1425,7 @@ export class Peche {
     });
 
     this.majVol(dt);
+    if (this.majPieuvre(dt)) return;
 
     const conseil =
       this.exces > 0.05 ? ` Ce poisson est trop fort pour ta canne : essaie avec la n°${canneRequise(forceDe(espece)).numero}.` : '';
@@ -1329,6 +1459,53 @@ export class Peche {
       // Contre la mouette, il suffit de la fatiguer : à bout de forces, elle lâche le poisson.
       this.gagner();
     }
+  }
+
+  /**
+   * La pieuvre géante : elle surgit sous le poisson et l'enlace. Renvoie vrai si elle l'a dévoré (le combat est
+   * alors perdu).
+   */
+  private majPieuvre(dt: number): boolean {
+    const { ui, sons } = this.ctx;
+    const pieuvre = this.ctx.pieuvre;
+    if (!pieuvre || this.kraken === 'non') return false;
+    if (this.kraken === 'prevue') {
+      if (this.fuite > 0 || this.tempsCombat < 3.5 || this.distance > this.distanceDepart * 0.85 || this.distance < 7 || this.vol !== 'non') return false;
+      if (!pieuvre.libre()) {
+        this.kraken = 'non';
+        return false;
+      }
+      this.kraken = 'tient';
+      this.prisePieuvre = 1;
+      this.tempsPieuvre = REGLAGES.dureePieuvre;
+      this.distancePieuvre = this.distance;
+      pieuvre.attaquer(this.posBouchon.x, this.posBouchon.z, this.origine.x, this.origine.z);
+      sons.tire();
+      sons.plouf();
+      ui.toast('Une pieuvre géante enlace ton poisson ! Garde la jauge dans le vert pour le lui arracher, sinon elle le dévore !', 'erreur', { icone: '🐙' });
+      return false;
+    }
+    pieuvre.suivre(this.posBouchon.x, this.posBouchon.z);
+    this.tempsPieuvre -= dt;
+    if (this.tension >= this.bas && this.tension <= this.haut) this.prisePieuvre -= dt / REGLAGES.luttePieuvre;
+    if (this.fuite <= 0) ui.alerte(`🐙 Jauge dans le vert ! ${Math.round((1 - Math.max(0, this.prisePieuvre)) * 100)} % · ${Math.max(0, Math.ceil(this.tempsPieuvre))} s`);
+    if (this.prisePieuvre <= 0) {
+      this.kraken = 'non';
+      pieuvre.lacher();
+      ui.alerte(null);
+      sons.plouf();
+      ui.toast('La pieuvre lâche prise et replonge ! Ton poisson est toujours au bout de la ligne : ramène-le vite.', 'succes', { icone: '🐙' });
+      return false;
+    }
+    if (this.tempsPieuvre <= 0) {
+      const nom = this.espece?.nom.toLowerCase() ?? 'poisson';
+      // (Elle l'emporte au fond : il ne s'enfuit pas, on ne le revoit plus.)
+      if (this.proie) this.proie.visible = false;
+      this.ctx.gouttes.gerbe(this.posBouchon.x, this.posBouchon.z, 2.4);
+      this.perdre(`La pieuvre géante a dévoré ton ${nom} sous tes yeux, puis elle a replongé…`, false);
+      return true;
+    }
+    return false;
   }
 
   /** La mouette voleuse : parfois, elle plonge sur le poisson qu'on ramène et s'envole avec, au bout de la ligne. */
@@ -1390,7 +1567,11 @@ export class Peche {
           this.terminer();
           return;
         }
-        if (entrees.clic) {
+        if (this.ctx.vueBouchee?.(this.lacet)) {
+          // (Sur le chalutier, la cabine est entre le pont arrière et l'avant : on ne lance pas à travers.)
+          indice = `🚫 La cabine te bouche la vue : tourne-toi vers le large pour lancer · R : équipement · E ou clic droit : ranger la canne`;
+          if (entrees.clic) this.ctx.ui.toast('La cabine te bouche la vue : tourne-toi vers le large pour lancer.', '', { icone: '🚫' });
+        } else if (entrees.clic) {
           this.etat = 'charge';
           this.chrono = 0;
           this.force = 0;
@@ -1410,7 +1591,15 @@ export class Peche {
         // La jauge monte puis redescend : il faut relâcher au bon moment.
         this.force = 0.5 - 0.5 * Math.cos(this.chrono * 2.4);
         ui.force(this.force);
-        if (!entrees.sourisBas) this.lancer();
+        if (!entrees.sourisBas) {
+          if (this.ctx.vueBouchee?.(this.lacet)) {
+            // (Il s'est tourné vers la cabine en chargeant : le lancer est retenu.)
+            ui.force(null);
+            this.force = 0;
+            this.etat = 'visee';
+            this.ctx.ui.toast('La cabine te bouche la vue : tourne-toi vers le large pour lancer.', '', { icone: '🚫' });
+          } else this.lancer();
+        }
         break;
 
       case 'vol': {
@@ -1513,7 +1702,11 @@ export class Peche {
           const ose = REGLAGES.toucheSiRefus + (1 - REGLAGES.toucheSiRefus) * lisse(REGLAGES.distanceRefus, REGLAGES.distanceSansRefus, this.distanceLancer);
           if (Math.random() > ose) this.chrono = REGLAGES.approche + this.delaiTouche();
           else if (desert && Math.random() < 0.45) this.chrono = REGLAGES.approche + this.delaiTouche() * 0.6;
-          else this.espece = this.choisirPoisson();
+          else {
+            this.espece = this.choisirPoisson();
+            // (Personne ne veut de cet appât ici : on attend encore, pour rien.)
+            if (!this.espece) this.chrono = REGLAGES.approche + this.delaiTouche();
+          }
         }
         if (entrees.appuye('KeyE') || entrees.clicDroit) {
           this.relacherIndividu();
@@ -1524,8 +1717,9 @@ export class Peche {
           this.relacherIndividu();
           this.espece = null;
           this.chrono = REGLAGES.approche + this.delaiTouche();
+        } else if (this.chrono <= 0 && !(this.espece ??= this.choisirPoisson())) {
+          this.chrono = REGLAGES.approche + this.delaiTouche();
         } else if (this.chrono <= 0) {
-          this.espece ??= this.choisirPoisson();
           this.chrono = REGLAGES.delaiFerrage;
           this.etat = 'touche';
           ui.alerte('Ça mord ! Appuie sur ESPACE ou clique !');
@@ -2193,8 +2387,8 @@ export class Peche {
     }
     const emporte = combat && this.vol === 'pris' && !!this.oiseau;
     this.bouchon.position.copy(this.posBouchon);
-    // (Dans la tempête, le bouchon posé sur l'eau monte et descend avec la houle.)
-    if ((this.etat === 'attente' || this.etat === 'touche' || this.etat === 'combat') && !emporte && TEMPETE.force > 0.001) {
+    // (Dans la tempête, et au large, le bouchon posé sur l'eau monte et descend avec la houle.)
+    if ((this.etat === 'attente' || this.etat === 'touche' || this.etat === 'combat') && !emporte && forceHoule(this.posBouchon.x, this.posBouchon.z) > 0.001) {
       this.bouchon.position.y += houleTempete(this.posBouchon.x, this.posBouchon.z, horloge.value) * abriHoule(distanceIle(this.posBouchon.x, this.posBouchon.z) - RAYON_RIVAGE);
     }
     this.bouchon.visible = this.actif && !this.leurre.sansBouchon;

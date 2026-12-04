@@ -200,7 +200,7 @@ export class Bancs {
     };
     semer(16, RAYON_RIVAGE + 10, BORD_MAX - 6, 'bord', 4, 7);
     semer(18, BORD_MAX + 8, LARGE_MAX - 8, 'large', 5, 9);
-    semer(20, LARGE_MAX + 10, MONDE_MAX - 12, 'hauteMer', 6, 10);
+    semer(46, LARGE_MAX + 10, MONDE_MAX - 12, 'hauteMer', 6, 10);
     // Les îlots attirent le poisson : chacun a deux bancs bien garnis qui tournent autour de lui et n'en partent pas.
     for (const ilot of ILOTS) {
       for (let i = 0; i < 2; i++) {

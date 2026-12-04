@@ -578,62 +578,155 @@ interface Trace {
   age: number;
   /** Temps que met cette empreinte à disparaître (court là où passent les vagues). */
   duree: number;
+  /** De 0 à 1 : à quel point elle marque le sable (celles des passants sont plus légères). */
+  force: number;
   active: boolean;
 }
 
 /**
- * Traces de pas dans le sable : de petites empreintes sombres qui s'effacent peu à peu.
- * Elles assombrissent le sable (mélange multiplicatif) : blanc = invisible, brun = bien marquée.
+ * Le creux que laisse un pied dans le sable (le pied droit, la pointe en haut) : une carte de profondeur, noire au
+ * niveau du sable, blanche au plus profond. Le pied a sa forme (large à l'avant, étranglé à la cambrure, côté
+ * intérieur) ; les bords descendent en pente douce, et le talon et l'avant du pied, qui portent le poids, s'enfoncent
+ * davantage.
+ */
+function dessinerEmpreinte(): THREE.CanvasTexture {
+  const L = 64;
+  const H = 128;
+  const toile = document.createElement('canvas');
+  toile.width = L;
+  toile.height = H;
+  const c = toile.getContext('2d')!;
+  c.fillStyle = '#000';
+  c.fillRect(0, 0, L, H);
+  const pied = () => {
+    c.beginPath();
+    // (Côté intérieur à gauche : la cambrure y creuse le pied ; le bord extérieur, à droite, est presque droit.)
+    c.moveTo(31, 14);
+    c.bezierCurveTo(43, 13, 50, 25, 49, 42);
+    c.bezierCurveTo(48, 60, 46, 76, 46, 92);
+    c.bezierCurveTo(46, 106, 42, 114, 35, 114);
+    c.bezierCurveTo(28, 114, 24, 106, 24, 94);
+    c.bezierCurveTo(24, 78, 16, 60, 15, 42);
+    c.bezierCurveTo(14, 25, 20, 15, 31, 14);
+    c.closePath();
+  };
+  // Le creux, aux parois en pente douce.
+  c.filter = 'blur(3px)';
+  c.fillStyle = 'rgb(175,175,175)';
+  pied();
+  c.fill();
+  // Le talon et l'avant du pied, plus profonds.
+  c.globalCompositeOperation = 'lighter';
+  c.filter = 'blur(6px)';
+  c.fillStyle = 'rgb(55,55,55)';
+  c.beginPath();
+  c.ellipse(35, 99, 8, 10, 0, 0, Math.PI * 2);
+  c.fill();
+  c.beginPath();
+  c.ellipse(32, 38, 12, 16, 0, 0, Math.PI * 2);
+  c.fill();
+  c.globalCompositeOperation = 'source-over';
+  c.filter = 'none';
+  const texture = new THREE.CanvasTexture(toile);
+  texture.anisotropy = 4;
+  return texture;
+}
+
+/**
+ * Traces de pas dans le sable : de petits creux en forme de pied (gauche, droit), qui s'effacent peu à peu. Un creux
+ * se lit à sa lumière : la paroi tournée vers le soleil est éclairée, celle d'en face est dans l'ombre, et le fond,
+ * tassé, est un peu plus sombre. (Le dessin éclaircit ou assombrit le sable : gris moyen = rien.)
  */
 export class Traces {
   private maillage: THREE.InstancedMesh;
   private traces: Trace[] = [];
   private suivante = 0;
   private readonly duree = 14;
+  /** D'où vient la lumière (soleil ou lune), à plat : (x, z), de longueur 1 quand l'astre est bas, plus courte quand il est haut. */
+  private astre = { value: new THREE.Vector2(0.6, 0.3) };
 
-  constructor(scene: THREE.Scene, nombre = 160) {
-    // Une empreinte : le talon et l'avant du pied.
-    const semelle = new THREE.Shape();
-    semelle.absellipse(0, 0.07, 0.07, 0.115, 0, Math.PI * 2, false, 0);
-    const talon = new THREE.Shape();
-    talon.absellipse(0, -0.1, 0.055, 0.065, 0, Math.PI * 2, false, 0);
-    const geo = new THREE.ShapeGeometry([semelle, talon], 10);
+  /** Dit d'où vient la lumière : le vecteur qui va du sol vers l'astre. */
+  eclairer(x: number, y: number, z: number): void {
+    const n = Math.hypot(x, y, z) || 1;
+    // (Même sous un soleil au zénith, on garde un peu de relief : sans ombre, on ne verrait plus le creux.)
+    const plat = Math.hypot(x, z) || 1;
+    const rasant = Math.max(0.45, plat / n);
+    this.astre.value.set((x / plat) * rasant, (z / plat) * rasant);
+  }
+
+  constructor(scene: THREE.Scene, nombre = 420) {
+    // Une empreinte : un rectangle posé à plat (la pointe vers -z), sur lequel la semelle est dessinée.
+    const geo = new THREE.PlaneGeometry(0.19, 0.38);
     geo.rotateX(-Math.PI / 2);
-    this.maillage = new THREE.InstancedMesh(
-      geo,
-      new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        blending: THREE.MultiplyBlending,
-        premultipliedAlpha: true,
-        depthWrite: false,
-        fog: false,
-        toneMapped: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -4,
-        polygonOffsetUnits: -4,
-      }),
-      nombre,
-    );
+    const materiau = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: dessinerEmpreinte(),
+      transparent: true,
+      // (Le sable est multiplié par deux fois la valeur dessinée : 0,5 le laisse tel quel, moins l'assombrit, plus l'éclaire.)
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation,
+      blendSrc: THREE.DstColorFactor,
+      blendDst: THREE.SrcColorFactor,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    // (Le dessin ne colore pas : c'est une carte de profondeur. On en tire la pente du creux, et on l'éclaire.)
+    materiau.onBeforeCompile = (shader) => {
+      shader.uniforms.uAstre = this.astre;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform vec2 uAstre;\nvarying vec2 vAstre;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          {
+            // D'où vient la lumière, dans le repère de l'empreinte (qui est tournée, et retournée pour le pied gauche).
+            vec3 axeU = normalize((modelMatrix * instanceMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
+            vec3 axeV = normalize((modelMatrix * instanceMatrix * vec4(0.0, 0.0, -1.0, 0.0)).xyz);
+            vAstre = vec2(dot(vec3(uAstre.x, 0.0, uAstre.y), axeU), dot(vec3(uAstre.x, 0.0, uAstre.y), axeV));
+          }`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vAstre;')
+        .replace(
+          '#include <map_fragment>',
+          `float creux = texture2D( map, vMapUv ).r;
+          vec2 pasU = vec2( 2.0 / 64.0, 0.0 );
+          vec2 pasV = vec2( 0.0, 2.0 / 128.0 );
+          vec2 pente = vec2( texture2D( map, vMapUv + pasU ).r - texture2D( map, vMapUv - pasU ).r, texture2D( map, vMapUv + pasV ).r - texture2D( map, vMapUv - pasV ).r );
+          // (La paroi qui descend vers l'astre lui tourne le dos : elle est dans l'ombre ; celle d'en face le regarde.)
+          float relief = -dot( pente, vAstre );`,
+        )
+        .replace('#include <color_fragment>', 'diffuseColor.rgb = vec3( clamp( 0.5 + 0.5 * vColor.r * ( relief * 2.1 - creux * 0.3 ), 0.0, 1.0 ) );');
+    };
+    this.maillage = new THREE.InstancedMesh(geo, materiau, nombre);
     this.maillage.frustumCulled = false;
     for (let i = 0; i < nombre; i++) {
-      this.traces.push({ age: 0, duree: this.duree, active: false });
+      this.traces.push({ age: 0, duree: this.duree, force: 1, active: false });
       this.maillage.setMatrixAt(i, CACHE);
       this.maillage.setColorAt(i, _couleur.setScalar(1));
     }
     scene.add(this.maillage);
   }
 
-  /** Pose une empreinte à cet endroit du sol, tournée dans le sens de la marche. */
-  deposer(x: number, y: number, z: number, angle: number, duree = this.duree): void {
+  /**
+   * Pose une empreinte à cet endroit du sol, tournée dans le sens de la marche. `gauche` : celle du pied gauche
+   * (le dessin est retourné). `force` : de 0 à 1, pour une empreinte plus légère.
+   */
+  deposer(x: number, y: number, z: number, angle: number, duree = this.duree, gauche = false, force = 1): void {
     const i = this.suivante;
     this.suivante = (this.suivante + 1) % this.traces.length;
     this.traces[i].age = 0;
     this.traces[i].duree = duree;
+    this.traces[i].force = force;
     this.traces[i].active = true;
     // La forme est dessinée la pointe vers -z : on la tourne vers l'avant du marcheur.
     _rotation.setFromAxisAngle(_position.set(0, 1, 0), angle + Math.PI);
-    _matrice.compose(_position.set(x, y + 0.05, z), _rotation, _echelle.set(1, 1, 1));
+    _matrice.compose(_position.set(x, y + 0.05, z), _rotation, _echelle.set(gauche ? -1 : 1, 1, 1));
     this.maillage.setMatrixAt(i, _matrice);
     this.maillage.instanceMatrix.needsUpdate = true;
     _rotation.identity();
@@ -651,8 +744,8 @@ export class Traces {
         return;
       }
       // Bien marquée au début, puis de plus en plus pâle.
-      const force = 0.42 * Math.min(1, reste * 2.5);
-      this.maillage.setColorAt(i, _couleur.setRGB(1 - force, 1 - force * 1.08, 1 - force * 1.25));
+      const force = t.force * Math.min(1, reste * 2.5);
+      this.maillage.setColorAt(i, _couleur.setScalar(force));
     });
     if (this.maillage.instanceColor) this.maillage.instanceColor.needsUpdate = true;
   }

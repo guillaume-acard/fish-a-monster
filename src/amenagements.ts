@@ -17,7 +17,13 @@ export interface Amenagement {
   description: string;
   /** Ce que ça change pour le joueur. */
   effet: string;
+  /** Ce qu'il faut avoir accompli avant de pouvoir le financer (et où on en est, s'il y a un compte à tenir). */
+  condition: { texte: string; remplie: (partie: Partie) => boolean; avancement?: (partie: Partie) => string };
 }
+
+/** Combien de trophées il faut avoir accrochés pour la galerie, et d'espèces pêchées pour l'aquarium. */
+const TROPHEES_POUR_LA_GALERIE = 4;
+const ESPECES_POUR_L_AQUARIUM = 20;
 
 export const AMENAGEMENTS: Amenagement[] = [
   {
@@ -27,6 +33,7 @@ export const AMENAGEMENTS: Amenagement[] = [
     prix: 150000,
     description: 'Le ponton du départ s’allonge de 30 mètres vers le large, avec de nouvelles lanternes au bout.',
     effet: 'Depuis son bout, on lance jusqu’aux poissons du large sans prendre de bateau.',
+    condition: { texte: 'Posséder le canot (les charpentiers en ont besoin pour planter les pieux)', remplie: (p) => p.bateaux.includes('canot') },
   },
   {
     id: 'galerie',
@@ -35,14 +42,20 @@ export const AMENAGEMENTS: Amenagement[] = [
     prix: 200000,
     description: 'Sous le perron couvert de ta maison, de beaux supports pour exposer tes plus belles prises à la vue de tous.',
     effet: '4 trophées de plus : 12 places au lieu de 8.',
+    condition: {
+      texte: `Avoir accroché ${TROPHEES_POUR_LA_GALERIE} trophées dans ta maison`,
+      remplie: (p) => p.trophees.length >= TROPHEES_POUR_LA_GALERIE,
+      avancement: (p) => `${Math.min(p.trophees.length, TROPHEES_POUR_LA_GALERIE)}/${TROPHEES_POUR_LA_GALERIE}`,
+    },
   },
   {
     id: 'phare',
     nom: 'Le phare',
     icone: '🗼',
     prix: 350000,
-    description: 'Un grand phare rayé rouge et blanc sur la pointe de sable à l’est du village. La nuit et dans la tempête, son faisceau balaie la mer.',
-    effet: 'Dans la tempête, les bateaux ne dérivent presque plus ; la nuit, ton sonar porte 25 % plus loin.',
+    description: 'Un grand phare rayé rouge et blanc et la maison de son gardien, sur la plage du sud-est, loin du village. La nuit et dans la tempête, son faisceau balaie la mer.',
+    effet: 'Il ouvre le grand large : le chalutier peut aller bien plus loin, jusqu’aux îles lointaines et aux abords de la grande île. Dans la tempête, les bateaux ne dérivent presque plus ; la nuit, ton sonar porte 25 % plus loin. On peut monter tout en haut : la vue porte jusqu’à la grande île.',
+    condition: { texte: 'Posséder le chalutier, le plus grand des bateaux', remplie: (p) => p.bateaux.includes('chalutier') },
   },
   {
     id: 'aquarium',
@@ -51,6 +64,11 @@ export const AMENAGEMENTS: Amenagement[] = [
     prix: 500000,
     description: 'Un pavillon près du tailleur, avec une grande vitre où nagent des poissons. Les visiteurs viennent y découvrir les espèces que tu as pêchées.',
     effet: 'Chaque matin, il te verse une recette : plus ta collection est riche et rare, plus elle est grosse.',
+    condition: {
+      texte: `Avoir attrapé ${ESPECES_POUR_L_AQUARIUM} espèces de poissons différentes`,
+      remplie: (p) => Object.keys(p.collection).length >= ESPECES_POUR_L_AQUARIUM,
+      avancement: (p) => `${Math.min(Object.keys(p.collection).length, ESPECES_POUR_L_AQUARIUM)}/${ESPECES_POUR_L_AQUARIUM}`,
+    },
   },
 ];
 
@@ -117,7 +135,7 @@ export class Projets {
     const partie = this.ctx.partie();
     const amenagement = AMENAGEMENTS.find((a) => a.id === id);
     if (!amenagement || partie.amenagements.includes(amenagement.id)) return;
-    if (partie.argent < amenagement.prix) {
+    if (!amenagement.condition.remplie(partie) || partie.argent < amenagement.prix) {
       this.ctx.sons.refus();
       return;
     }
@@ -136,12 +154,19 @@ export class Projets {
     const faits = AMENAGEMENTS.filter((a) => partie.amenagements.includes(a.id)).length;
     const lignes = AMENAGEMENTS.map((a) => {
       const fait = partie.amenagements.includes(a.id);
-      const bouton = fait ? '<button disabled>Construit ✔</button>' : `<button data-action="financer" data-arg="${a.id}" ${partie.argent < a.prix ? 'disabled' : ''}>Financer</button>`;
+      const possible = fait || a.condition.remplie(partie);
+      const bouton = fait
+        ? '<button disabled>Construit ✔</button>'
+        : possible
+          ? `<button data-action="financer" data-arg="${a.id}" ${partie.argent < a.prix ? 'disabled' : ''}>Financer</button>`
+          : '<button disabled>🔒 Verrouillé</button>';
+      const avancement = a.condition.avancement ? ` (${a.condition.avancement(partie)})` : '';
+      const condition = fait ? '' : `<br><span style="color:${possible ? '#9fb3c8' : '#ffb347'}">${possible ? '✔' : '🔒 Il faut d’abord :'} ${echapper(a.condition.texte)}${possible ? '' : avancement}</span>`;
       const recette = a.id === 'aquarium' ? `<br><span style="color:#ffd166">Avec ta collection d’aujourd’hui : 🪙 ${formaterArgent(recetteAquarium(partie))} par jour.</span>` : '';
       return `<div class="ligne" ${fait ? 'style="outline:2px solid #7ee2a0"' : ''}>
         <div class="vignette icone">${a.icone}</div>
         <div class="grandit"><span class="nom">${echapper(a.nom)}</span>
-        <div class="detail">${echapper(a.description)}<br><span style="color:#7ee2a0">▲ ${echapper(a.effet)}</span>${recette}</div></div>
+        <div class="detail">${echapper(a.description)}<br><span style="color:#7ee2a0">▲ ${echapper(a.effet)}</span>${recette}${condition}</div></div>
         <div class="prix">${fait ? 'Construit' : `🪙 ${formaterArgent(a.prix)}`}</div>${bouton}</div>`;
     }).join('');
     this.racine.innerHTML = `

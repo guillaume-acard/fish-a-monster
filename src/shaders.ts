@@ -158,6 +158,17 @@ const HOULE_TEMPETE = /* glsl */ `
  * vent, aux crêtes pointues et aux creux larges. (À garder identique à houleTempete() dans vent.ts.)
  */
 uniform float uTempete;
+/**
+ * La force de la houle en ce point de la mer : celle de la tempête, et celle du large. Plus on s'éloigne de l'île,
+ * plus la mer se creuse, même par beau temps ; et une tempête y est plus grosse encore. (Comme forceHoule() dans vent.ts.)
+ */
+float partLarge(vec2 p) {
+  return smoothstep(150.0, 640.0, length(p));
+}
+float forceHoule(vec2 p) {
+  float large = partLarge(p);
+  return uTempete * (1.0 + 0.35 * large) + 0.4 * large;
+}
 float trainHoule(vec2 p, float t, float longueur, float ecart, float decalage) {
   vec2 dir = cos(ecart) * uVent + sin(ecart) * vec2(-uVent.y, uVent.x);
   float k = 6.2831853 / longueur;
@@ -165,9 +176,10 @@ float trainHoule(vec2 p, float t, float longueur, float ecart, float decalage) {
   return (w * w - 0.375) / 0.5;
 }
 float houleTempete(vec2 p, float t) {
-  if (uTempete < 0.001) return 0.0;
+  float force = forceHoule(p);
+  if (force < 0.001) return 0.0;
   float h = 0.55 * trainHoule(p, t, 38.0, 0.0, 0.0) + 0.3 * trainHoule(p, t, 23.0, 0.42, 1.7) + 0.15 * trainHoule(p, t, 15.0, -0.54, 4.1);
-  return h * 1.5 * uTempete;
+  return h * 1.5 * force;
 }
 `;
 
@@ -297,12 +309,13 @@ export function materiauEau(rayonRivage: number): THREE.ShaderMaterial {
         float loin = length(monde.xz - cameraPosition.xz);
         float h = vagues(monde.xz, uTemps);
         // (Par vent fort, la mer se creuse.)
-        float ampleur = (0.34 + 0.26 * uForceVent) * smoothstep(1.5, 16.0, bord) * exp(-loin * 0.011);
+        // (Et au large aussi : les vagues y sont presque deux fois plus hautes qu'au bord.)
+        float ampleur = (0.34 + 0.26 * uForceVent) * (1.0 + 0.9 * partLarge(monde.xz)) * smoothstep(1.5, 16.0, bord) * exp(-loin * 0.011);
         monde.y += (h - 0.5) * ampleur;
         // Dans la tempête, la grosse houle soulève toute la mer (elle s'apaise seulement près du rivage).
         float houle = houleTempete(monde.xz, uTemps) * smoothstep(3.0, 28.0, bord) * exp(-loin * 0.0022);
         monde.y += houle;
-        vHoule = houle / max(0.01, 1.5 * uTempete);
+        vHoule = houle / max(0.01, 1.5 * forceHoule(monde.xz));
         // Chaque mouton est porté par une vraie petite vague qui se soulève.
         monde.y += vagueMouton(monde.xz, uTemps).x * 0.3 * smoothstep(16.0, 62.0, bord) * exp(-loin * 0.018);
         // Au bord, l'eau monte et descend sur le sable en pente douce.
@@ -354,7 +367,7 @@ export function materiauEau(rayonRivage: number): THREE.ShaderMaterial {
         float h = vagues(p, t);
         float hx = vagues(p + vec2(e, 0.0), t);
         float hz = vagues(p + vec2(0.0, e), t);
-        float relief = 2.2 * exp(-eloignement * 0.005);
+        float relief = 2.2 * (1.0 + 0.5 * partLarge(p)) * exp(-eloignement * 0.005);
         vec2 pente = vec2(hx - h, hz - h) / e * relief;
         // La bosse des moutons : elle penche la surface, qui prend donc la lumière d'un côté et l'ombre de l'autre.
         float portee = smoothstep(16.0, 62.0, bord) * exp(-eloignement * 0.0028);
@@ -364,7 +377,7 @@ export function materiauEau(rayonRivage: number): THREE.ShaderMaterial {
         pente += penteBosse;
         // La pente de la grosse houle de tempête (avec un pas plus large : ce sont de longues vagues).
         float abri = smoothstep(3.0, 28.0, bord) * exp(-eloignement * 0.0022);
-        if (uTempete > 0.001) {
+        if (forceHoule(p) > 0.001) {
           float eh = 0.9;
           float hh = houleTempete(p, t);
           pente += vec2(houleTempete(p + vec2(eh, 0.0), t) - hh, houleTempete(p + vec2(0.0, eh), t) - hh) / eh * abri * 1.4;
@@ -400,7 +413,8 @@ export function materiauEau(rayonRivage: number): THREE.ShaderMaterial {
         // (Le fond des creux est plus sombre, le haut des vagues plus clair : c'est ce qui donne le relief de loin.)
         eau *= (0.68 + 0.5 * h) * mix(0.1, 1.0, uLumiere);
         // Dans la tempête, les creux de la houle sont sombres et la mer vire au gris-vert ; ses crêtes s'éclaircissent.
-        eau *= 1.0 + 0.28 * clamp(vHoule, -0.75, 1.25) * uTempete * abri;
+        // (La houle du large, elle, se lit de la même façon, sans que la mer change de couleur.)
+        eau *= 1.0 + 0.28 * clamp(vHoule, -0.75, 1.25) * min(1.0, forceHoule(p)) * abri;
         eau = mix(eau, vec3(dot(eau, vec3(0.3, 0.5, 0.2))) * vec3(0.85, 1.0, 0.95), 0.35 * uTempete);
 
         // Filets de lumière qui dansent dans les petits fonds.
@@ -965,7 +979,47 @@ export function materiauPersonnage(): THREE.MeshStandardMaterial {
  * les bruns deviennent du bois veiné, les gris de la pierre granuleuse, le reste une peinture
  * légèrement patinée. Chaque matière a ses nuances de couleur et son relief.
  */
-export function grefferMatiere<T extends THREE.Material>(materiau: T, cle = 'matiere'): T {
+export function grefferMatiere<T extends THREE.Material>(materiau: T, cle = 'matiere', coque: 'bordee' | 'lisse' | null = null): T {
+  // Une coque de bateau : des bordés sur les flancs (coque en bois) ou une coque lisse (plastique, polyester), des
+  // lattes sur les planchers de bois, la peinture passée par le soleil sur le dessus, des coulures le long des
+  // flancs, et la ligne de flottaison verdie par les algues. (Dans le repère du bateau, l'eau est à y = 0.)
+  const glslCoque = coque
+    ? /* glsl */ `
+        {
+          float flanc = 1.0 - smoothstep(0.45, 0.7, face.y);
+          float bordee = ${coque === 'bordee' ? '1.0' : '0.0'};
+          // Bordés : une planche tous les 13 cm de haut. Lattes : tous les 11 cm, dans la longueur du bateau.
+          float rangBorde = q.y / 0.13 + 0.5;
+          float rangLatte = q.x / 0.11;
+          float sciure = fbm(vec2(q.z * 0.8, q.x * 0.8)) * 0.35;
+          float jointBorde = min(fract(rangBorde + sciure * 0.2), 1.0 - fract(rangBorde + sciure * 0.2));
+          float jointLatte = min(fract(rangLatte), 1.0 - fract(rangLatte));
+          float traitBorde = (1.0 - smoothstep(0.0, 0.09, jointBorde)) * flanc * bordee * autre;
+          float traitLatte = (1.0 - smoothstep(0.0, 0.08, jointLatte)) * (1.0 - flanc) * bois;
+          float trait = max(traitBorde, traitLatte) * mix(0.35, 1.0, pres);
+          // Chaque planche a sa nuance, et l'ombre de celle du dessus.
+          float nuance = (hash21(vec2(floor(rangBorde + sciure * 0.2), 3.0)) - 0.5) * flanc * bordee * autre
+                       + (hash21(vec2(floor(rangLatte), 11.0)) - 0.5) * (1.0 - flanc) * bois;
+          detail *= 1.0 + 0.16 * nuance;
+          detail *= 1.0 - 0.42 * trait;
+          // La peinture : passée par plaques sur le dessus, salie de longues coulures sur les flancs.
+          float plaques = fbm(q.xz * 2.1 + 5.0);
+          teinte = mix(teinte, teinte * 1.1 + 0.035, (1.0 - flanc) * autre * smoothstep(0.42, 0.72, plaques) * 0.55);
+          float coulures = fbm(vec2((face.x > face.z ? q.z : q.x) * 6.5, q.y * 0.7 + 2.0));
+          detail *= 1.0 - 0.2 * flanc * autre * smoothstep(0.48, 0.8, coulures);
+          // Des éclats de peinture, là où elle s'écaille (on voit l'apprêt, plus clair).
+          float eclats = bruit(plan * 23.0) * bruit(plan * 7.0 + 9.0);
+          teinte = mix(teinte, vec3(dot(teinte, vec3(0.333))) * 0.9 + 0.12, autre * smoothstep(0.52, 0.6, eclats) * 0.5 * pres);
+          // La flottaison : une frange d'algues et de sel, plus sombre et verdâtre, au ras de l'eau.
+          float frange = 0.1 + 0.09 * bruit(vec2((face.x > face.z ? q.z : q.x) * 4.0, 1.0));
+          float flottaison = (1.0 - smoothstep(0.02, frange + 0.04, q.y)) * flanc;
+          teinte = mix(teinte, teinte * vec3(0.5, 0.6, 0.4) + vec3(0.0, 0.015, 0.0), flottaison * 0.62);
+          float sel = smoothstep(frange + 0.02, frange + 0.05, q.y) * (1.0 - smoothstep(frange + 0.05, frange + 0.12, q.y)) * flanc;
+          teinte = mix(teinte, teinte + 0.1, sel * 0.35 * bruit(plan * 9.0));
+          gCoqueTrait = trait;
+        }
+      `
+    : '';
   return greffer(materiau, {
     cle,
     matieres: true,
@@ -1000,10 +1054,12 @@ export function grefferMatiere<T extends THREE.Material>(materiau: T, cle = 'mat
         vec3 detail = bois * mix(vec3(1.0), tBois, 0.9)
                     + pierre * mix(vec3(1.0), tPierre, 0.85)
                     + autre * mix(vec3(1.0), tPeinture, 0.55);
+        float gCoqueTrait = 0.0;
+        ${glslCoque}
         diffuseColor.rgb = teinte * detail;
 
         gRelief = dot(detail, vec3(0.333)) * 0.5;
-        gForceRelief = (bois * 0.022 + pierre * 0.05 + autre * 0.008) * pres;
+        gForceRelief = (bois * 0.022 + pierre * 0.05 + autre * 0.008 + gCoqueTrait * 0.03) * pres;
         // Le bois brut et la pierre sont mats ; la peinture est un peu satinée (plus encore là où elle est lisse).
         gRugosite = bois * 0.82 + pierre * 0.93 + autre * mix(0.78, 0.56, smoothstep(0.75, 1.0, dot(tPeinture, vec3(0.333))));
       }

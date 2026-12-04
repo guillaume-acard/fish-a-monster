@@ -495,12 +495,15 @@ export function creerChapeau(style: StyleChapeau, couleur = 0xe9c46a): THREE.Mes
       break;
     }
     case 'capitaine':
-      en(MATIERE.toile, piece(new THREE.CylinderGeometry(0.245, 0.215, 0.12, 28), 0xf8f9fa, 0, 2.03, 0));
-      en(MATIERE.toile, piece(new THREE.CylinderGeometry(0.217, 0.217, 0.06, 28), 0x14213d, 0, 1.95, 0));
-      p.push(piece(new THREE.CylinderGeometry(0.17, 0.17, 0.016, 24, 1, false, -Math.PI / 2, Math.PI), 0x111111, 0, 1.93, 0.17, 0.25, 0, 0, 1, 1, 0.85));
-      p.push(boite(0xd9a441, 0.3, 0.018, 0.01, 0, 1.955, 0.215));
+      // (Un crâne est plus profond que large, et les cheveux dépassent derrière : la casquette est ovale, un peu
+      // reculée, et son bandeau descend sur la nuque. Ronde et centrée, elle laissait passer l'arrière de la tête.)
+      en(MATIERE.toile, piece(new THREE.CylinderGeometry(0.25, 0.22, 0.12, 32), 0xf8f9fa, 0, 2.03, -0.022, 0, 0, 0, 1, 1, 1.13));
+      en(MATIERE.toile, piece(new THREE.CylinderGeometry(0.25, 0.25, 0.012, 32), 0xf8f9fa, 0, 2.094, -0.022, 0, 0, 0, 1, 1, 1.13));
+      en(MATIERE.toile, piece(new THREE.CylinderGeometry(0.221, 0.221, 0.075, 32), 0x14213d, 0, 1.945, -0.022, 0, 0, 0, 1, 1, 1.13));
+      p.push(piece(new THREE.CylinderGeometry(0.17, 0.17, 0.016, 24, 1, false, -Math.PI / 2, Math.PI), 0x111111, 0, 1.93, 0.18, 0.25, 0, 0, 1, 1, 0.85));
+      p.push(boite(0xd9a441, 0.3, 0.018, 0.01, 0, 1.955, 0.224));
       // L'ancre dorée.
-      p.push(boite(0xd9a441, 0.012, 0.06, 0.01, 0, 2.03, 0.24), boite(0xd9a441, 0.045, 0.01, 0.01, 0, 2.05, 0.24), piece(new THREE.TorusGeometry(0.022, 0.006, 6, 12, Math.PI), 0xd9a441, 0, 2.012, 0.24, 0, 0, Math.PI));
+      p.push(boite(0xd9a441, 0.012, 0.06, 0.01, 0, 2.03, 0.248), boite(0xd9a441, 0.045, 0.01, 0.01, 0, 2.05, 0.248), piece(new THREE.TorusGeometry(0.022, 0.006, 6, 12, Math.PI), 0xd9a441, 0, 2.012, 0.248, 0, 0, Math.PI));
       break;
     case 'couronne':
       p.push(piece(new THREE.CylinderGeometry(0.22, 0.21, 0.1, 28, 1, true), 0xf2c14e, 0, 1.99, 0));
@@ -1016,7 +1019,7 @@ export class Joueur {
   vientDeSauter = false;
   vientDAtterrir = false;
   /** Le pied qui vient de se poser pendant cette image (pour laisser une trace), sinon null. */
-  pas: { x: number; z: number; angle: number } | null = null;
+  pas: { x: number; z: number; angle: number; gauche: boolean } | null = null;
   /** Vitesse au sol en ce moment (m/s), pour les chocs avec les passants. */
   vx = 0;
   vz = 0;
@@ -1465,7 +1468,7 @@ export class Joueur {
         this.cheminDepuisPas = 0;
         this.piedGauche = !this.piedGauche;
         const cote = this.piedGauche ? 0.11 : -0.11;
-        this.pas = { x: this.x + Math.cos(this.angle) * cote, z: this.z - Math.sin(this.angle) * cote, angle: this.angle };
+        this.pas = { x: this.x + Math.cos(this.angle) * cote, z: this.z - Math.sin(this.angle) * cote, angle: this.angle, gauche: this.piedGauche };
       }
     }
     // Le recul d'une bousculade : on glisse en arrière, de moins en moins vite.

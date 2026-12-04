@@ -91,6 +91,14 @@ export interface Partie {
   amenagements: string[];
   /** Le dernier jour où l'aquarium a versé sa recette. */
   jourAquarium: number;
+  /** L'essence des bateaux à moteur : identifiant du bateau -> litres qu'il reste (absent = le plein). */
+  essence: Record<string, number>;
+  /** Le réservoir monté sur chaque bateau à moteur : identifiant du bateau -> niveau (0 = celui de série). */
+  reservoirs: Record<string, number>;
+  /** Le moteur monté sur chaque bateau à moteur : identifiant du bateau -> niveau (0 = celui de série). */
+  moteurs: Record<string, number>;
+  /** Les légendes de l'île : pour chacune, les indices trouvés (0 à 3), le jour où on l'a prise (0 = jamais) et son poids. */
+  legendes: Record<string, { indices: number; prise: number; poids: number }>;
   /** Poissons déjà attrapés : nombre de prises et poids record. */
   collection: Record<string, { n: number; record: number }>;
   position: { x: number; z: number; lacet: number };
@@ -189,6 +197,8 @@ interface Natif {
   pleinEcran(actif: boolean): void;
   /** Prévient quand le joueur change de mode avec F11. */
   surPleinEcran(suite: (actif: boolean) => void): void;
+  /** Mise à jour du jeu : ce qu'il faut faire (enregistrer la partie) avant que l'application ne le recharge. */
+  avantRechargement?(suite: () => Promise<unknown>): void;
   /** Multijoueur : ouvre un serveur sur cet ordinateur (et renvoie les adresses à donner aux amis), ou l'arrête. */
   heberger(nom: string): Promise<{ port: number; adresses: string[] }>;
   arreterServeur(): Promise<void>;
@@ -259,6 +269,10 @@ export function nouvellePartie(nom: string): Partie {
     trophees: [],
     amenagements: [],
     jourAquarium: 0,
+    essence: {},
+    reservoirs: {},
+    moteurs: {},
+    legendes: {},
     collection: {},
     position: { x: 0, z: 48, lacet: Math.PI },
     positionsBateaux: {},
@@ -320,6 +334,28 @@ export function completerPartie(brut: any): Partie | null {
   if (!Array.isArray(partie.trophees)) partie.trophees = [];
   partie.amenagements = Array.isArray(brut.amenagements) ? brut.amenagements.filter((a: unknown): a is string => typeof a === 'string') : [];
   if (typeof brut.jourAquarium !== 'number' || !Number.isFinite(brut.jourAquarium)) partie.jourAquarium = 0;
+  // Anciennes sauvegardes : ni essence (les bateaux ont le plein), ni réservoirs, ni légendes.
+  const nombres = (o: unknown, min: number, max: number): Record<string, number> => {
+    const propre: Record<string, number> = {};
+    if (o && typeof o === 'object') {
+      for (const [id, v] of Object.entries(o as Record<string, unknown>)) if (typeof v === 'number' && Number.isFinite(v)) propre[id] = Math.min(max, Math.max(min, v));
+    }
+    return propre;
+  };
+  partie.essence = nombres(brut.essence, 0, 100000);
+  partie.reservoirs = nombres(brut.reservoirs, 0, 3);
+  partie.moteurs = nombres(brut.moteurs, 0, 3);
+  const legendes: Partie['legendes'] = {};
+  if (brut.legendes && typeof brut.legendes === 'object') {
+    for (const [id, l] of Object.entries(brut.legendes as Record<string, { indices?: unknown; prise?: unknown; poids?: unknown }>)) {
+      legendes[id] = {
+        indices: Math.min(3, Math.max(0, Math.round(Number(l?.indices) || 0))),
+        prise: Math.max(0, Math.round(Number(l?.prise) || 0)),
+        poids: Math.max(0, Number(l?.poids) || 0),
+      };
+    }
+  }
+  partie.legendes = legendes;
   // Anciennes sauvegardes : les jours n'étaient pas comptés. On les retrouve d'après le temps de jeu
   // (une journée entière dure un peu moins de douze minutes).
   if (typeof brut.jour !== 'number' || !(brut.jour >= 1)) partie.jour = 1 + Math.floor((partie.temps || 0) / 710);

@@ -96,7 +96,7 @@ export const JOUR_ILOTS = 8;
 function pointTresor(jour: number): { x: number; z: number } {
   // Les jours passant, les pirates cachent leurs coffres plus loin : sur les îlots de sable autour de l'île
   // (de plus en plus souvent : une fois sur trois au début, deux fois sur trois au bout d'un mois).
-  const ilots = ILOTS.filter((i) => !i.rocheux);
+  const ilots = ILOTS.filter((i) => !i.rocheux && !i.lointain);
   const chanceIlot = jour < JOUR_ILOTS ? 0 : Math.min(0.65, 0.3 + (jour - JOUR_ILOTS) * 0.015);
   if (ilots.length && Math.random() < chanceIlot) {
     for (let essai = 0; essai < 120; essai++) {

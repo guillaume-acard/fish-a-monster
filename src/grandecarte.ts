@@ -2,7 +2,7 @@
 // les poissons rares commencent à mordre, les remous et les bancs repérés par le sonar.
 // À côté, une légende dit quels poissons vivent dans chaque zone : de quoi choisir son coin de pêche.
 import { CHANCES, ESPECES, ORDRE_RARETES, RARETES, type Rarete, type Zone } from './fish';
-import { dessinerBateau, dessinerBouteille, dessinerPecheur, dessinerPoissonSonar, dessinerTresor, teinteZone, type VueCarte } from './minimap';
+import { dessinerBateau, dessinerBouteille, dessinerLegende, dessinerPecheur, dessinerPoissonSonar, dessinerTresor, teinteZone, type VueCarte } from './minimap';
 import type { Partie } from './save';
 import type { Bancs } from './shoals';
 import { el } from './ui';
@@ -18,6 +18,8 @@ import {
   PANNEAU_PROJETS,
   PHARE,
   ATELIER,
+  GRANDE_ILE,
+  GRAND_LARGE,
   ILOTS,
   LARGE_MAX,
   LOBE2,
@@ -44,7 +46,7 @@ const CONTOUR_SABLE = contourIle(0);
 
 const TAILLE = 560;
 /** Jusqu'où l'on peut zoomer (8 = on voit un huitième de la largeur de la mer). */
-const ZOOM_MAX = 8;
+const ZOOM_MAX = 12;
 const ZONES: { zone: Zone; couleur: string; ou: string }[] = [
   { zone: 'bord', couleur: '#3fc4d6', ou: `du rivage jusqu'à ${BORD_MAX - RAYON_RIVAGE} m` },
   { zone: 'large', couleur: '#1c86c4', ou: `de ${BORD_MAX - RAYON_RIVAGE} à ${LARGE_MAX - RAYON_RIVAGE} m du rivage` },
@@ -152,6 +154,7 @@ export class GrandeCarte {
             <span><i class="remous"></i>Remous : un bon coin, les poissons y mordent mieux</span>
             <span><i class="banc"></i>Poissons repérés (${nomSonar}, ${portee} m)</span>
             <span><i class="bouteille"></i>Bouteille à la mer : elle s'est échouée quelque part dans la zone verte, cherche-la sur la plage</span>
+            <span>👑 Repaire d'une légende de l'île dont tu connais les trois secrets (grimoire : touche G)</span>
             <span><i class="tresor"></i>Trésor : chaque morceau de carte resserre la zone, le troisième donne la croix (il faut une pelle)</span>
             <span><i class="toi"></i>Toi · <svg class="bateau" viewBox="-7 -9 14.5 15.5" aria-hidden="true"><path d="M-6 1H6.5L4 4.6H-4.4Z" fill="#e4572e" stroke="#14213d" stroke-linejoin="round"/><path d="M.3-8 5.4-.4H.3Z M-.9-6V-.4H-4.6Z" fill="#fff" stroke="#14213d" stroke-linejoin="round"/><path d="M-.3-8.4V1" stroke="#14213d"/></svg>Bateau · 🛒 Boutique · 👕 Tailleur · 🍽️ Restaurant · 🏠 Ta maison · îlots : sable (on accoste) ou rochers gris</span>
           </div>
@@ -178,7 +181,8 @@ export class GrandeCarte {
     });
     // Le zoom : la molette (autour du point sous le curseur), ou les deux boutons (autour du joueur au premier
     // zoom, puis autour du milieu de la carte). On repart toujours de la vue d'ensemble.
-    this.zoom = 1;
+    // (Près de l'île, on l'ouvre un peu zoomée : la haute mer est vaste, l'île y paraîtrait minuscule.)
+    this.zoom = Math.hypot(this.joueur.x, this.joueur.z) < 400 ? 1.6 : 1;
     this.foyer = { x: 0, z: 0 };
     this.glisse = null;
     this.toile.addEventListener(
@@ -284,6 +288,17 @@ export class GrandeCarte {
     c.strokeStyle = 'rgba(255,255,255,0.55)';
     anneau(BORD_MAX);
     anneau(LARGE_MAX);
+    // Tant que le phare n'est pas bâti, le grand large est fermé : sa limite, et un voile sombre au-delà.
+    if (!ILE.phare) {
+      c.save();
+      c.fillStyle = 'rgba(4,16,32,0.45)';
+      limite(GRAND_LARGE);
+      c.rect(0, 0, TAILLE, TAILLE);
+      c.fill('evenodd');
+      c.strokeStyle = 'rgba(255,209,102,0.8)';
+      anneau(GRAND_LARGE);
+      c.restore();
+    }
 
     // Les distances au rivage où chaque rareté commence à mordre.
     c.setLineDash([2, 5]);
@@ -333,6 +348,13 @@ export class GrandeCarte {
     for (const ilot of ILOTS) {
       rond(ilot.x, ilot.z, ilot.rayon + 3, 'rgba(255,255,255,0.6)');
       rond(ilot.x, ilot.z, ilot.rayon, ilot.rocheux ? '#8d8f94' : '#f0dfa4');
+    }
+    // La grande île du sud, au bord de la carte : on peut s'en approcher, pas y accoster.
+    for (const [marge, couleur] of [[8, 'rgba(255,255,255,0.6)'], [0, '#f0dfa4'], [-14, '#3f8f4a'], [-90, '#7d8086']] as const) {
+      c.fillStyle = couleur;
+      c.beginPath();
+      c.ellipse(X(GRANDE_ILE.x), Y(GRANDE_ILE.z), Math.max(0, (GRANDE_ILE.rayon + marge) * GRANDE_ILE.etirement * echelle), Math.max(0, (GRANDE_ILE.rayon + marge) * echelle), 0, 0, Math.PI * 2);
+      c.fill();
     }
     c.strokeStyle = '#8a5a2b';
     c.lineWidth = 3;
@@ -398,6 +420,7 @@ export class GrandeCarte {
     for (const b of vue.bateaux) dessinerBateau(c, X(b.x), Y(b.z), 17);
     for (const a of vue.autres ?? []) dessinerPecheur(c, X(a.x), Y(a.z), 5, a.couleur, a.nom);
     // La chasse au trésor : la zone (ou la croix) de la carte, et la bouteille qui attend sur la plage.
+    for (const l of vue.legendes ?? []) dessinerLegende(c, X(l.x), Y(l.z), l.rayon * echelle, this.temps, 7);
     if (vue.tresor) dessinerTresor(c, X(vue.tresor.x), Y(vue.tresor.z), vue.tresor.rayon * echelle, 7);
     if (vue.bouteille) dessinerBouteille(c, X(vue.bouteille.x), Y(vue.bouteille.z), vue.bouteille.rayon * echelle, this.temps, 7);
 

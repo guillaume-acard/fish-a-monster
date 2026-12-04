@@ -59,9 +59,9 @@ const tour = (ecart: number) => Math.atan2(Math.sin(ecart), Math.cos(ecart));
 function nouvelleCible(): void {
   const tirage = Math.random();
   if (tirage < 0.06) {
-    // Un vrai coup de vent : rare, et il ne dure pas. C'est lui qui amène la tempête (voir tempete.ts).
+    // Un vrai coup de vent : rare, mais il tient une bonne partie de la journée. C'est lui qui amène la tempête (voir tempete.ts).
     cibleForce = 0.85 + Math.random() * 0.15;
-    prochain = 2 + Math.random() * 2;
+    prochain = 3.5 + Math.random() * 3;
   } else if (tirage < 0.17) {
     // Un vent frais.
     cibleForce = 0.52 + Math.random() * 0.22;
@@ -140,7 +140,7 @@ export function suivreVent(etat: EtatVent | undefined): void {
 }
 
 /** Fait se lever un coup de vent (et donc une tempête) pour quelques heures de jeu : pour les essais. */
-export function leverTempete(heures = 3): void {
+export function leverTempete(heures = 4.5): void {
   cibleForce = 0.95;
   prochain = heures;
 }
@@ -184,6 +184,17 @@ const TRAINS_HOULE = [
   { longueur: 15, part: 0.15, ecart: -0.54, decalage: 4.1 },
 ];
 
+/**
+ * La force de la houle en ce point de la mer : celle de la tempête, et celle du large. Plus on s'éloigne de l'île,
+ * plus la mer se creuse, même par beau temps ; et une tempête y est plus grosse encore. (À garder identique à
+ * forceHoule() dans shaders.ts.)
+ */
+export function forceHoule(x: number, z: number): number {
+  const u = Math.min(1, Math.max(0, (Math.hypot(x, z) - 150) / (640 - 150)));
+  const large = u * u * (3 - 2 * u);
+  return TEMPETE.force * (1 + 0.35 * large) + 0.4 * large;
+}
+
 /** L'eau s'apaise près du rivage : la houle n'y monte pas (`bord` : distance au rivage, en mètres). */
 export function abriHoule(bord: number): number {
   const t = Math.min(1, Math.max(0, (bord - 3) / 25));
@@ -195,7 +206,7 @@ export function abriHoule(bord: number): number {
  * rivage. Nulle par temps calme. Les crêtes sont pointues et les creux larges, comme de vraies vagues de mer.
  */
 export function houleTempete(x: number, z: number, t: number): number {
-  const force = TEMPETE.force;
+  const force = forceHoule(x, z);
   if (force < 0.001) return 0;
   let h = 0;
   for (const train of TRAINS_HOULE) {

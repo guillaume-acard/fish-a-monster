@@ -4,7 +4,7 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Zone } from './fish';
 import { imageDecor, imageMatiere } from './textures';
 import { creerChapeau, type StyleChapeau } from './player';
-import { battreAiles, creerMouette, creerPoisson } from './fishmodel';
+import { battreAiles, creerMouette, creerPoisson, empailler } from './fishmodel';
 import {
   CYLINDRE,
   MAT_PEINT,
@@ -36,9 +36,9 @@ import {
 } from './shaders';
 
 import { TEMPETE, VENT } from './vent';
-import { BORD_MAX, ILOTS, LARGE_MAX, LOBE2, LOBE3, RAYON_RIVAGE, distanceIle, eloignement, formeIle, rayonZone, versLeLarge } from './ile';
+import { BORD_MAX, ILOTS, type Ilot, LARGE_MAX, LOBE2, LOBE3, RAYON_RIVAGE, distanceIle, eloignement, formeIle, rayonZone, versLeLarge } from './ile';
 
-export { BORD_MAX, ILOTS, LARGE_MAX, LOBE2, LOBE3, MONDE_MAX, RAYON_RIVAGE, contourIle, distanceIle, eloignement, formeIle, ilotA, rayonZone, versLeLarge, type Ilot } from './ile';
+export { BORD_MAX, GRAND_LARGE, ILOTS, LARGE_MAX, LOBE2, LOBE3, MONDE_MAX, RAYON_RIVAGE, contourIle, distanceIle, eloignement, formeIle, ilotA, rayonZone, versLeLarge, type Ilot } from './ile';
 
 export const NOMS_ZONES: Record<Zone, string> = {
   bord: 'Bord de mer',
@@ -91,6 +91,95 @@ export const MILIEU_MAISON = (PIECE_MAISON.arriere + PIECE_MAISON.avant) / 2;
 /** Épaisseur des murs de la maison, prise vers l'extérieur (la pièce garde ses mesures). */
 export const EPAISSEUR_MURS = 0.12;
 type CoteMaison = 'arriere' | 'gauche' | 'droite' | 'facade';
+
+/**
+ * La matière des murs de la maison. Dehors, un bardage : des planches peintes en crème posées à clin (chacune
+ * recouvre un peu celle du dessous, et lui fait de l'ombre), avec leurs joints, le fil du bois, une peinture qui
+ * a vécu et le bas des murs sali par la pluie. Dedans, le mur reste uni. Tout est calculé dans le repère de la
+ * maison (les murs y sont construits), sans image ni coordonnées de texture.
+ */
+function materiauBardage(cote: THREE.Side): THREE.MeshStandardMaterial {
+  const M = PIECE_MAISON;
+  const materiau = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, side: cote });
+  materiau.onBeforeCompile = (shader) => {
+    // (La face intérieure des murs est à l'aplomb de la pièce ; tout ce qui est au-delà est dehors.)
+    shader.uniforms.uPiece = { value: new THREE.Vector3(M.demiLargeur + EPAISSEUR_MURS / 2, M.arriere - EPAISSEUR_MURS / 2, M.avant + EPAISSEUR_MURS / 2) };
+    shader.uniforms.uPeinture = { value: new THREE.Color(0xf2e8cd) };
+    shader.uniforms.uBoisNu = { value: new THREE.Color(0xb39a72) };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMaison;\nvarying vec3 vNormaleMaison;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMaison = position;\nvNormaleMaison = normal;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `#include <common>
+        varying vec3 vMaison;
+        varying vec3 vNormaleMaison;
+        uniform vec3 uPiece;
+        uniform vec3 uPeinture;
+        uniform vec3 uBoisNu;
+        const float CLIN = 0.19;
+        float hasardBardage(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        float bruitBardage(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hasardBardage(i), hasardBardage(i + vec2(1.0, 0.0)), f.x), mix(hasardBardage(i + vec2(0.0, 1.0)), hasardBardage(i + vec2(1.0, 1.0)), f.x), f.y);
+        }
+        /** Ce point est-il sur une face extérieure, verticale, d'un mur ? */
+        float murDehors() {
+          float dehors = max(step(uPiece.x, abs(vMaison.x)), max(step(vMaison.z, uPiece.y), step(uPiece.z, vMaison.z)));
+          return dehors * step(abs(vNormaleMaison.y), 0.5);
+        }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `#include <color_fragment>
+        {
+          float dehors = murDehors();
+          // (Le long du mur : z sur les côtés, x sur la façade et le fond.)
+          float u = abs(vNormaleMaison.x) > 0.5 ? vMaison.z : vMaison.x;
+          float h = vMaison.y / CLIN;
+          float rang = floor(h);
+          float f = fract(h);
+          // Chaque rang est fait de planches de 2,6 m, décalées d'un rang à l'autre.
+          float uu = (u + hasardBardage(vec2(rang, 3.0)) * 2.6 + 40.0) / 2.6;
+          float planche = floor(uu);
+          float bord = min(fract(uu), 1.0 - fract(uu)) * 2.6;
+          float teinte = hasardBardage(vec2(rang, planche));
+          // Le fil du bois, étiré dans la longueur de la planche, qu'on devine sous la peinture.
+          float fil = 0.6 * bruitBardage(vec2(u * 1.7 + teinte * 31.0, h * 7.0)) + 0.4 * bruitBardage(vec2(u * 7.0 + teinte * 9.0, h * 26.0));
+          vec3 mur = uPeinture * (0.93 + 0.1 * teinte) * (0.94 + 0.1 * fil);
+          // La peinture s'écaille par endroits, surtout au bas des planches : le bois gris-brun reparaît.
+          float ecaille = smoothstep(0.8, 0.9, bruitBardage(vec2(u * 4.3 + rang * 5.0, h * 2.3 + teinte * 4.0)) + 0.14 * (1.0 - f));
+          mur = mix(mur, uBoisNu * (0.85 + 0.3 * fil), 0.2 * ecaille);
+          // (De loin, les rangs sont plus fins qu'un point de l'image : le détail s'efface au lieu de scintiller.)
+          float net = 1.0 - smoothstep(0.3, 0.9, fwidth(h));
+          // L'ombre de la planche du dessus, le joint entre deux planches, et l'arête du bas qui prend la lumière.
+          mur *= mix(0.95, 1.0 - 0.34 * smoothstep(0.78, 1.0, f), net);
+          mur *= 1.0 - 0.28 * net * (1.0 - smoothstep(0.004, 0.014, bord));
+          mur *= 1.0 + 0.07 * net * (1.0 - smoothstep(0.0, 0.1, f));
+          // Le bas des murs, éclaboussé par la pluie, et de longues traînées sous le toit.
+          mur *= 1.0 - 0.16 * (1.0 - smoothstep(0.0, 0.65, vMaison.y)) - 0.07 * bruitBardage(vec2(u * 2.4, vMaison.y * 0.35));
+          diffuseColor.rgb = mix(diffuseColor.rgb, mur, dehors);
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        /* glsl */ `#include <normal_fragment_maps>
+        {
+          // Chaque planche penche un peu (son bas avance) ; juste sous la suivante, la surface se dérobe.
+          vec3 hautVue = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+          float h = vMaison.y / CLIN;
+          float net = 1.0 - smoothstep(0.3, 0.9, fwidth(h));
+          normal = normalize(normal + hautVue * mix(0.14, -0.7, smoothstep(0.84, 1.0, fract(h))) * net * murDehors());
+        }`,
+      );
+  };
+  return materiau;
+}
 /** Hauteur du plancher de la maison (dans le monde). */
 export function plancherMaison(): number {
   return hauteurTerrain(MAISON.x, MAISON.z) + MAISON.dessus;
@@ -127,13 +216,44 @@ export const BATIMENTS = [BOUTIQUE, TAILLEUR, RESTAURANT, CHANTIER, CONCOURS, AT
 export const PANNEAU_PROJETS = { x: -9, z: 33, rayon: 0.75, cap: 0.1 };
 /** L'aquarium public : un pavillon près du tailleur, sa grande vitre tournée vers le village. */
 export const AQUARIUM = { x: -21, z: 24.5, rayon: 4.7, cap: 0.66 };
-/** Le phare, sur la pointe est de l'île, au-delà du restaurant (il se voit de loin, sans boucher la vue du village). */
-export const PHARE = { x: 52.1, z: -6.2, rayon: 3.2 };
+/**
+ * Le phare, au sud-est de l'île, loin du village (il se voit de loin, sans boucher la vue des boutiques).
+ * `rayon` : celui de son socle (on ne passe pas au travers) ; `haut` : la hauteur de sa galerie, où l'on peut monter.
+ */
+export const PHARE = { x: 46.2, z: -21.6, rayon: 4.25, haut: 19 };
+/** Où il se dressait avant : le tirage des palmiers et des rochers s'y réfère toujours, pour que le décor ne bouge pas. */
+const ANCIEN_PHARE = { x: 52.1, z: -6.2 };
+/** Son orientation : la maison du gardien est du côté de la terre. */
+const CAP_PHARE = Math.atan2(PHARE.z, -PHARE.x);
+/** Du repère du phare (x : vers la maison du gardien ; z : vers la porte de la tour) à celui du monde. */
+function depuisLePhare(lx: number, lz: number): { x: number; z: number } {
+  return { x: PHARE.x + lx * Math.cos(CAP_PHARE) + lz * Math.sin(CAP_PHARE), z: PHARE.z - lx * Math.sin(CAP_PHARE) + lz * Math.cos(CAP_PHARE) };
+}
+/** La maison du gardien, collée à la tour (on ne passe pas au travers non plus). */
+const MAISON_PHARE = { ...depuisLePhare(4.7, 0), rayon: 2.4 };
+/** Le pied des marches, devant la porte de la tour : c'est de là qu'on entre pour monter. */
+export const PORTE_PHARE = depuisLePhare(0, 5.2);
+/** Là où l'on arrive en haut : sur la galerie, au-dessus de la porte. */
+export const HAUT_PHARE = depuisLePhare(0, 2.3);
+/** De combien les faisceaux du phare penchent vers la mer (en radians). */
+const PENTE_FAISCEAU = 0.035;
+/** La galerie, tout en haut : on y marche entre la lanterne et la rambarde (distances à l'axe de la tour). */
+const GALERIE_PHARE = { dedans: 1.85, dehors: 2.72 };
+/** Hauteur du plancher de la galerie (dans le monde). */
+export function hauteurGaleriePhare(): number {
+  return hauteurTerrain(PHARE.x, PHARE.z) + PHARE.haut + 0.2;
+}
 /** Le bout du ponton du départ, avant et après sa construction en grand ponton (il avance de 30 m vers le large). */
 const BOUT_PONTON = PONTON.z2;
 export const BOUT_GRAND_PONTON = PONTON.z2 + 30;
 /** Ce qui est construit en ce moment (voir `Monde.amenager`). */
-export const ILE = { phare: false, aquarium: false, grandPonton: false };
+export const ILE = {
+  phare: false,
+  aquarium: false,
+  grandPonton: false,
+  /** Le joueur est monté en haut du phare : il marche sur la galerie, et non plus au pied de la tour. */
+  enHautDuPhare: false,
+};
 
 /** Le chemin de terre, du pont à la porte de la maison : où il passe (z) à cette abscisse. Il serpente un peu. */
 const CHEMIN = { x1: -89.5, x2: -123.2, demiLargeur: 1.25 };
@@ -366,6 +486,7 @@ const PLANCHERS = [
 
 /** Hauteur du dessus du plancher de cabane sous ce point, ou null s'il n'y en a pas. */
 export function hauteurPlancher(x: number, z: number): number | null {
+  if (ILE.enHautDuPhare && Math.hypot(x - PHARE.x, z - PHARE.z) < PHARE.rayon) return hauteurGaleriePhare();
   for (const p of PLANCHERS) {
     const dx = x - p.cabane.x;
     const dz = z - p.cabane.z;
@@ -389,7 +510,12 @@ export function estMarchable(x: number, z: number): boolean {
   if (Math.hypot(x - EXPLORATION.x, z - EXPLORATION.z) < EXPLORATION.rayon) return false;
   if (Math.hypot(x - PANNEAU_PROJETS.x, z - PANNEAU_PROJETS.z) < PANNEAU_PROJETS.rayon) return false;
   if (ILE.aquarium && Math.hypot(x - AQUARIUM.x, z - AQUARIUM.z) < AQUARIUM.rayon) return false;
-  if (ILE.phare && Math.hypot(x - PHARE.x, z - PHARE.z) < PHARE.rayon) return false;
+  if (ILE.phare) {
+    const d = Math.hypot(x - PHARE.x, z - PHARE.z);
+    // (En haut du phare, on ne marche que sur la galerie, entre la lanterne et la rambarde.)
+    if (d < PHARE.rayon) return ILE.enHautDuPhare && d > GALERIE_PHARE.dedans && d < GALERIE_PHARE.dehors;
+    if (Math.hypot(x - MAISON_PHARE.x, z - MAISON_PHARE.z) < MAISON_PHARE.rayon) return false;
+  }
   // Tant que la barrière du ponton est fermée, on ne va pas plus loin que son entrée.
   if (VILLAGE.pontonFerme && z > PONTON.z1 + 1 && Math.abs(x - PONTON.x) < PONTON.demiLargeur + 0.4 && z < PONTON.z2 + 1) return false;
   // Les îlots rocheux : de gros blocs partout, impossible d'y poser le pied.
@@ -503,6 +629,10 @@ export class Monde {
   private details: { objet: THREE.Object3D; x: number; z: number; rayon: number; portee: number }[] = [];
   /** Le rocher de chaque perchoir (même ordre) : les lézards s'y posent à même la pierre. */
   rochersPerches: THREE.Object3D[] = [];
+  /** Les gros rochers des îles lointaines (le piton d'abord, puis sa couronne) : macareux et iguanes s'y tiennent. */
+  rochersLointains: { roche: THREE.Mesh; ilot: Ilot }[] = [];
+  /** Les palmiers des îles de sable lointaines : le crabe de cocotier et le singe y grimpent. */
+  palmiersLointains: { tronc: THREE.Mesh; ilot: Ilot }[] = [];
   /** Le cœur de la couronne des cocotiers de l'île principale : le perroquet vole de l'un à l'autre. */
   cocotiers: THREE.Vector3[] = [];
   /** Le sommet des buissons : les papillons y butinent le jour, les lucioles y dansent la nuit. */
@@ -639,9 +769,10 @@ export class Monde {
     p.push(boite(0x7a4a2b, 3.9, 0.14, 3.1, 0, 2.75, 0.15, 0.13, 0, 0), boite(0xf1e9d2, 3.92, 0.06, 0.5, 0, 2.61, 1.55, 0.13, 0, 0));
     for (let i = 1; i < 6; i++) p.push(boite(0x5e3d26, 3.92, 0.03, 0.06, 0, 2.83 + (3 - i) * 0.068, 0.15 + (i - 3) * 0.5, 0.13, 0, 0));
     // L'enseigne du toit : un grand poisson naturalisé sur sa planche, la queue relevée.
-    p.push(boite(boisFonce, 2.2, 0.08, 0.5, 0, 2.92, -0.15), boule(0x3a86ff, 0.36, -0.1, 3.36, -0.15, 2.3, 1, 0.5), boule(0xdfe7ee, 0.3, -0.1, 3.28, -0.15, 2.2, 0.8, 0.45));
-    p.push(boite(0x2f6fd0, 0.5, 0.62, 0.06, 0.92, 3.4, -0.15, 0, 0, 0.5), boite(0x2f6fd0, 0.34, 0.3, 0.05, -0.2, 3.72, -0.15, 0, 0, -0.35), boule(0x14213d, 0.045, -0.72, 3.42, 0.02));
-    for (const sx of [-0.7, 0.5]) p.push(boite(boisFonce, 0.07, 0.3, 0.07, sx, 3.05, -0.15));
+    // (Un vrai poisson modelé, voir plus bas : un marlin bleu. Ici, sa planche, les deux tiges qui le portent et leurs
+    // colliers de laiton.)
+    p.push(boite(boisFonce, 2.6, 0.08, 0.5, 0, 2.92, -0.15), boite(bois, 2.7, 0.03, 0.56, 0, 2.97, -0.15));
+    for (const sx of [-0.55, 0.45]) p.push(cylindre(0x8a6a2f, 0.03, 0.42, sx, 3.17, -0.15), cylindre(0xd9a441, 0.045, 0.04, sx, 3.0, -0.15), cylindre(0xd9a441, 0.04, 0.03, sx, 3.36, -0.15));
     // Au mur du fond : des planches à trophées qui attendent leur poisson, et une étagère de pots de vernis.
     for (const [x, y] of [[-0.85, 1.9], [-0.1, 1.55], [-0.85, 1.25]] as const) p.push(boule(0x7a4f2a, 0.3, x, y, -0.92, 1, 0.55, 0.08));
     p.push(boule(0xe9c46a, 0.16, -0.85, 1.9, -0.87, 1.6, 0.6, 0.4));
@@ -652,6 +783,16 @@ export class Monde {
     p.push(cylindre(0xc9d1d9, 0.06, 0.12, 0.95, 1.16, 1.25), cylindre(bois, 0.012, 0.22, 0.97, 1.3, 1.25, 0, 0, 0.25));
     p.push(boule(0x7a4f2a, 0.2, 0.1, 1.12, 1.22, 1, 0.12, 0.6), boule(0xf4a261, 0.12, 0.1, 1.17, 1.22, 1.5, 0.45, 0.6));
     g.add(assembler(p));
+    // Le marlin de l'enseigne : le même modèle que celui qu'on pêche (rostre, voile, robe rayée), figé comme un trophée.
+    const marlin = creerPoisson('marlin');
+    empailler(marlin);
+    marlin.scale.setScalar(2.9);
+    marlin.position.set(0, 3.62, -0.15);
+    marlin.rotation.z = 0.08;
+    marlin.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.castShadow = true;
+    });
+    g.add(marlin);
 
     // Enseigne.
     const toile = document.createElement('canvas');
@@ -716,34 +857,44 @@ export class Monde {
     this.scene.add(assembler(p));
     OBSTACLES.push({ x: px, z: pz, rayon: 0.12, haut: Infinity });
     const fleche = (icone: string, texte: string, y: number, couleur: string) => {
-      const toile = document.createElement('canvas');
-      toile.width = 384;
-      toile.height = 96;
-      const c = toile.getContext('2d')!;
-      // Une planche taillée en pointe vers la gauche (vers l'ouest, quand on arrive du pont).
-      c.fillStyle = couleur;
-      c.beginPath();
-      c.moveTo(0, 48);
-      c.lineTo(46, 4);
-      c.lineTo(380, 4);
-      c.lineTo(380, 92);
-      c.lineTo(46, 92);
-      c.closePath();
-      c.fill();
-      c.fillStyle = '#fff8e6';
-      c.font = 'bold 46px "Trebuchet MS", sans-serif';
-      c.textAlign = 'left';
-      c.textBaseline = 'middle';
-      // (L'image d'abord, le mot ensuite : écrits d'un seul trait, ils se chevauchaient.)
-      c.fillText(icone, 52, 52);
-      c.fillText(texte, 122, 52);
-      const texture = new THREE.CanvasTexture(toile);
-      texture.colorSpace = THREE.SRGBColorSpace;
-      const planche = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.3), new THREE.MeshStandardMaterial({ map: texture, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }));
-      // (On la lit en arrivant du pont : elle regarde vers l'est, et sa pointe désigne l'ouest.)
-      planche.position.set(px - 0.07, sol + y, pz);
-      planche.rotation.y = Math.PI / 2;
-      this.scene.add(planche);
+      // Deux planches, clouées de part et d'autre du poteau, chacune peinte pour être lue de son côté. (Une seule,
+      // visible des deux côtés, montrait son texte à l'envers à qui la regardait de dos.)
+      for (const dos of [false, true]) {
+        const toile = document.createElement('canvas');
+        toile.width = 384;
+        toile.height = 96;
+        const c = toile.getContext('2d')!;
+        // Une planche taillée en pointe : les deux faces désignent la même direction, donc la pointe change de bord.
+        c.save();
+        if (dos) {
+          c.translate(384, 0);
+          c.scale(-1, 1);
+        }
+        c.fillStyle = couleur;
+        c.beginPath();
+        c.moveTo(0, 48);
+        c.lineTo(46, 4);
+        c.lineTo(380, 4);
+        c.lineTo(380, 92);
+        c.lineTo(46, 92);
+        c.closePath();
+        c.fill();
+        c.restore();
+        c.fillStyle = '#fff8e6';
+        c.font = 'bold 46px "Trebuchet MS", sans-serif';
+        c.textAlign = 'left';
+        c.textBaseline = 'middle';
+        // (L'image d'abord, le mot ensuite : écrits d'un seul trait, ils se chevauchaient.)
+        const debut = dos ? 16 : 52;
+        c.fillText(icone, debut, 52);
+        c.fillText(texte, debut + 70, 52);
+        const texture = new THREE.CanvasTexture(toile);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        const planche = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.3), new THREE.MeshStandardMaterial({ map: texture, transparent: true, alphaTest: 0.5 }));
+        planche.position.set(px + (dos ? -0.075 : 0.075), sol + y, pz);
+        planche.rotation.y = dos ? -Math.PI / 2 : Math.PI / 2;
+        this.scene.add(planche);
+      }
     };
     fleche('🏠', 'Maison', 1.85, '#8a5a33');
     fleche('🐟', 'Trophées', 1.48, '#2d6a4f');
@@ -919,7 +1070,11 @@ export class Monde {
   private lampesPonton: THREE.PointLight[] = [];
   private phare = new THREE.Group();
   private faisceau = new THREE.Group();
-  private matFaisceau: THREE.MeshBasicMaterial | null = null;
+  private matFaisceau: THREE.ShaderMaterial | null = null;
+  /** L'éclat du phare : une étoile qui s'embrase quand le faisceau passe sur celui qui regarde. */
+  private eclatPhare: THREE.Sprite | null = null;
+  /** Les deux pinceaux de vraie lumière, qui balaient la mer et la côte avec les faisceaux. */
+  private balaisPhare: THREE.SpotLight[] = [];
   private aquarium = new THREE.Group();
   /** Les poissons de l'aquarium : chacun va et vient le long de la vitre, à sa hauteur et à son rythme. */
   private poissonsAquarium: { modele: THREE.Object3D; y: number; z: number; vitesse: number; phase: number; ampleur: number }[] = [];
@@ -982,89 +1137,198 @@ export class Monde {
   }
 
   /**
-   * Le phare : une tour rayée rouge et blanc sur un socle de pierre, une galerie, la lanterne vitrée et son dôme.
+   * Le phare : une grande tour rayée rouge et blanc sur un socle de pierre, la maison du gardien à son pied, une
+   * galerie où l'on peut monter (on entre par la porte de la tour), la lanterne vitrée et son dôme.
    * La nuit, deux faisceaux de lumière tournent au-dessus de la mer.
    */
   private creerPhare(): void {
     const g = this.phare;
     const p: THREE.BufferGeometry[] = [];
-    const HAUT = 13;
-    // Le socle de pierre et la petite maison du gardien collée à la tour.
-    p.push(piece(new THREE.CylinderGeometry(2.3, 2.6, 0.9, 20), 0x9c9a92, 0, 0.45, 0));
-    p.push(boite(0xf1ece0, 2.6, 2.2, 2.4, 2.4, 1.1, 0), boite(0xb3261e, 2.9, 0.12, 2.7, 2.4, 2.3, 0));
-    p.push(boite(0x6d4a28, 0.8, 1.5, 0.06, 2.4, 0.75, 1.22), boite(0x8ecae6, 0.6, 0.55, 0.06, 1.6, 1.35, 1.22), boite(0x8ecae6, 0.6, 0.55, 0.06, 3.2, 1.35, 1.22));
-    // La tour, qui s'affine en montant : des troncons blancs et rouges.
-    const troncons = 6;
+    const HAUT = PHARE.haut;
+    const PIED = 0.9;
+    const PIERRE = 0x9c9a92;
+    const SOMBRE = 0x2b2d42;
+    /** Rayon de la tour à cette hauteur : elle s'affine en montant. */
+    const rayon = (y: number) => 2.9 - (1.0 * (y - PIED)) / (HAUT - PIED);
+    // Le socle de pierre, en deux assises, et les marches qui montent à la porte.
+    p.push(piece(new THREE.CylinderGeometry(3.85, 4.15, 0.5, 28), PIERRE, 0, 0.25, 0), piece(new THREE.CylinderGeometry(3.55, 3.75, 0.4, 28), 0xa8a69e, 0, 0.7, 0));
+    for (let i = 0; i < 3; i++) p.push(boite(i % 2 ? 0xa8a69e : PIERRE, 2.0 - i * 0.15, 0.3, 0.55, 0, 0.15 + i * 0.3, 4.75 - i * 0.5));
+    p.push(boite(0xa8a69e, 1.7, 0.3, 1.2, 0, 0.75, 3.4));
+    // La maison du gardien, collée à la tour : murs blancs, toit rouge à deux pans, porte, fenêtres et cheminée.
+    p.push(boite(0xf1ece0, 3.4, 2.7, 3.2, 4.5, 1.35, 0));
+    {
+      // (Les combles : un prisme à trois pans, de la largeur de la maison, sous les deux pans du toit.)
+      const pignon = new THREE.Shape();
+      pignon.moveTo(-1.6, 0);
+      pignon.lineTo(1.6, 0);
+      pignon.lineTo(0, 0.78);
+      pignon.closePath();
+      p.push(piece(new THREE.ExtrudeGeometry(pignon, { depth: 3.38, bevelEnabled: false }), 0xf1ece0, 2.81, 2.7, 0, 0, Math.PI / 2, 0));
+      const pente = Math.atan2(0.78, 1.6);
+      for (const s of [-1, 1]) p.push(boite(0xb3261e, 3.8, 0.12, 2.1, 4.5, 3.14, s * 0.86, s * pente, 0, 0));
+    }
+    p.push(boite(0x8f8d86, 0.5, 1.1, 0.5, 5.4, 3.5, -0.7), boite(0x6f6d66, 0.6, 0.1, 0.6, 5.4, 4.08, -0.7));
+    p.push(boite(0x6d4a28, 0.9, 1.8, 0.08, 4.5, 0.9, 1.62), boite(0xd9a441, 0.07, 0.07, 0.05, 4.82, 0.95, 1.67));
+    for (const x of [3.35, 5.65]) p.push(boite(0xf7f3ea, 0.82, 0.82, 0.06, x, 1.65, 1.61), boite(0x8ecae6, 0.66, 0.66, 0.08, x, 1.65, 1.62), boite(0xf7f3ea, 0.05, 0.66, 0.1, x, 1.65, 1.62), boite(0xf7f3ea, 0.66, 0.05, 0.1, x, 1.65, 1.62));
+    p.push(boite(0xf7f3ea, 0.06, 0.82, 0.82, 6.21, 1.65, 0), boite(0x8ecae6, 0.08, 0.66, 0.66, 6.22, 1.65, 0));
+    // La tour, qui s'affine en montant : des tronçons blancs et rouges.
+    const troncons = 8;
     for (let i = 0; i < troncons; i++) {
-      const y0 = 0.9 + (i * (HAUT - 0.9)) / troncons;
-      const y1 = 0.9 + ((i + 1) * (HAUT - 0.9)) / troncons;
-      const r0 = 1.75 - (0.6 * (y0 - 0.9)) / (HAUT - 0.9);
-      const r1 = 1.75 - (0.6 * (y1 - 0.9)) / (HAUT - 0.9);
-      p.push(piece(new THREE.CylinderGeometry(r1, r0, y1 - y0, 24), i % 2 ? 0xc1121f : 0xf7f3ea, 0, (y0 + y1) / 2, 0));
+      const y0 = PIED + (i * (HAUT - PIED)) / troncons;
+      const y1 = PIED + ((i + 1) * (HAUT - PIED)) / troncons;
+      p.push(piece(new THREE.CylinderGeometry(rayon(y1), rayon(y0), y1 - y0, 36), i % 2 ? 0xc1121f : 0xf7f3ea, 0, (y0 + y1) / 2, 0));
     }
-    // La porte et des fenêtres en hublot, en spirale.
-    p.push(boite(0x5f3d22, 0.75, 1.5, 0.12, 0, 1.65, 1.7));
-    for (let i = 0; i < 4; i++) {
-      const a = 0.6 + i * 1.9;
-      const y = 3.2 + i * 2.2;
-      const r = 1.75 - (0.6 * (y - 0.9)) / (HAUT - 0.9) + 0.02;
-      p.push(piece(new THREE.CylinderGeometry(0.2, 0.2, 0.08, 14), 0x2d3f66, Math.sin(a) * r, y, Math.cos(a) * r, Math.PI / 2, a, 0));
+    // La porte, dans son encadrement de pierre, et des fenêtres en hublot, en spirale.
+    p.push(boite(PIERRE, 1.5, 2.45, 0.3, 0, PIED + 1.2, rayon(PIED + 1.2) - 0.02), boite(0x5f3d22, 1.1, 2.1, 0.34, 0, PIED + 1.05, rayon(PIED + 1.05)));
+    p.push(boite(0x4a2f1a, 0.04, 2.1, 0.36, 0, PIED + 1.05, rayon(PIED + 1.05)), boule(0xd9a441, 0.06, 0.38, PIED + 1.05, rayon(PIED + 1.05) + 0.18));
+    for (let i = 0; i < 6; i++) {
+      const a = 0.9 + i * 1.75;
+      const y = 4.4 + i * 2.35;
+      const r = rayon(y) + 0.02;
+      p.push(piece(new THREE.CylinderGeometry(0.34, 0.34, 0.1, 18), 0xf7f3ea, Math.sin(a) * r, y, Math.cos(a) * r, Math.PI / 2, a, 0));
+      p.push(piece(new THREE.CylinderGeometry(0.25, 0.25, 0.14, 18), 0x2d3f66, Math.sin(a) * r, y, Math.cos(a) * r, Math.PI / 2, a, 0));
     }
-    // La galerie : un plancher qui déborde, une rambarde, puis la lanterne et son dôme rouge coiffé d'une boule.
-    p.push(piece(new THREE.CylinderGeometry(1.75, 1.75, 0.18, 24), 0x2b2d42, 0, HAUT + 0.09, 0));
-    for (let i = 0; i < 20; i++) {
-      const a = (i / 20) * Math.PI * 2;
-      p.push(cylindre(0x2b2d42, 0.025, 0.85, Math.sin(a) * 1.65, HAUT + 0.6, Math.cos(a) * 1.65));
+    // La galerie : un encorbellement, un plancher qui déborde largement, une rambarde à deux lisses.
+    p.push(piece(new THREE.CylinderGeometry(3.0, rayon(HAUT - 0.7), 0.7, 36), SOMBRE, 0, HAUT - 0.35, 0));
+    p.push(piece(new THREE.CylinderGeometry(3.05, 3.05, 0.2, 36), 0x3a3c55, 0, HAUT + 0.1, 0));
+    for (let i = 0; i < 28; i++) {
+      const a = (i / 28) * Math.PI * 2;
+      p.push(cylindre(SOMBRE, 0.03, 1.1, Math.sin(a) * 2.95, HAUT + 0.75, Math.cos(a) * 2.95));
     }
-    p.push(piece(new THREE.TorusGeometry(1.65, 0.035, 6, 40), 0x2b2d42, 0, HAUT + 1.02, 0, Math.PI / 2));
-    p.push(piece(new THREE.CylinderGeometry(1.0, 1.0, 0.2, 20), 0x2b2d42, 0, HAUT + 0.28, 0));
-    p.push(piece(new THREE.CylinderGeometry(0.95, 0.95, 0.15, 20), 0x2b2d42, 0, HAUT + 1.95, 0));
-    p.push(piece(new THREE.ConeGeometry(1.1, 1.0, 20), 0xb3261e, 0, HAUT + 2.5, 0), boule(0x2b2d42, 0.16, 0, HAUT + 3.05, 0));
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      p.push(cylindre(0x2b2d42, 0.03, 1.6, Math.sin(a) * 0.93, HAUT + 1.15, Math.cos(a) * 0.93));
+    p.push(piece(new THREE.TorusGeometry(2.95, 0.045, 6, 56), SOMBRE, 0, HAUT + 1.3, 0, Math.PI / 2), piece(new THREE.TorusGeometry(2.95, 0.025, 6, 56), SOMBRE, 0, HAUT + 0.75, 0, Math.PI / 2));
+    // La lanterne : un soubassement (avec la petite porte par où l'on sort sur la galerie), les montants des
+    // vitres, puis le dôme rouge coiffé d'une boule et d'un paratonnerre.
+    p.push(piece(new THREE.CylinderGeometry(1.6, 1.6, 0.9, 28), 0xf7f3ea, 0, HAUT + 0.65, 0), piece(new THREE.CylinderGeometry(1.68, 1.68, 0.1, 28), SOMBRE, 0, HAUT + 1.12, 0));
+    p.push(boite(0x5f3d22, 0.6, 0.8, 0.1, 0, HAUT + 0.62, 1.58));
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      p.push(cylindre(SOMBRE, 0.04, 2.0, Math.sin(a) * 1.5, HAUT + 2.15, Math.cos(a) * 1.5));
     }
+    p.push(piece(new THREE.CylinderGeometry(1.7, 1.6, 0.18, 28), SOMBRE, 0, HAUT + 3.22, 0));
+    p.push(piece(new THREE.ConeGeometry(1.85, 1.5, 28), 0xb3261e, 0, HAUT + 4.05, 0), boule(SOMBRE, 0.22, 0, HAUT + 4.85, 0), cylindre(SOMBRE, 0.02, 0.9, 0, HAUT + 5.4, 0));
     const tour = assembler(p);
     tour.castShadow = true;
     g.add(tour);
     // La lanterne : du verre qui luit, et la lampe au milieu.
-    const verre = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 1.5, 20, 1, true), this.lueurs);
-    verre.position.y = HAUT + 1.15;
+    const verre = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.45, 2.0, 24, 1, true), this.lueurs);
+    verre.position.y = HAUT + 2.15;
     g.add(verre);
-    const lumiere = new THREE.PointLight(0xffe7a3, 0, 45, 1.4);
-    lumiere.position.set(PHARE.x, hauteurTerrain(PHARE.x, PHARE.z) + HAUT + 1.15, PHARE.z);
+    const lumiere = new THREE.PointLight(0xffe7a3, 0, 55, 1.4);
+    lumiere.position.set(PHARE.x, hauteurTerrain(PHARE.x, PHARE.z) + HAUT + 2.15, PHARE.z);
     this.scene.add(lumiere);
     this.lampes.push(lumiere);
     this.lampesEteintes.add(lumiere);
     this.lampePhare = lumiere;
-    // Les deux faisceaux : de longs cônes de lumière, opposés, qui tournent lentement.
-    // (La lumière s'éteint en s'éloignant de la lanterne : les sommets sont de plus en plus sombres, et en mélange
-    // additif le noir ne se voit pas. Deux cônes l'un dans l'autre, un fin et vif, un large et pâle, adoucissent le bord.)
-    this.matFaisceau = new THREE.MeshBasicMaterial({ color: 0xfff1b8, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
-    const LONGUEUR = 60;
+    // Les deux faisceaux : de longs pinceaux de lumière, opposés, qui tournent lentement. Ce sont des volumes de
+    // brume éclairée : on voit d'autant plus de lumière que le regard en traverse une grande épaisseur (le cœur du
+    // pinceau est vif, ses bords fondus), et elle s'éteint en s'éloignant de la lanterne. Un pinceau étroit et vif,
+    // un halo large et pâle autour.
+    this.matFaisceau = new THREE.ShaderMaterial({
+      uniforms: { uForce: { value: 0 }, uCouleur: { value: new THREE.Color(0xfff0c0) } },
+      vertexShader: /* glsl */ `
+        attribute float aLoin;
+        attribute float aVif;
+        varying vec3 vN;
+        varying vec3 vV;
+        varying float vLoin;
+        varying float vVif;
+        void main() {
+          vec4 monde = modelMatrix * vec4(position, 1.0);
+          vN = normalize(mat3(modelMatrix) * normal);
+          vV = cameraPosition - monde.xyz;
+          vLoin = aLoin;
+          vVif = aVif;
+          gl_Position = projectionMatrix * viewMatrix * monde;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uForce;
+        uniform vec3 uCouleur;
+        varying vec3 vN;
+        varying vec3 vV;
+        varying float vLoin;
+        varying float vVif;
+        void main() {
+          float epaisseur = pow(clamp(abs(dot(normalize(vN), normalize(vV))), 0.0, 1.0), 3.4);
+          // (Tout est borné : au bout du pinceau, une puissance d'un nombre à peine négatif donnerait un pixel invalide,
+          // que les effets d'image étalent en carré noir.)
+          float portee = pow(clamp(1.0 - vLoin, 0.0, 1.0), 1.7) * smoothstep(0.0, 0.012, vLoin);
+          gl_FragColor = vec4(max(vec3(0.0), uCouleur * (epaisseur * portee * vVif * uForce)), 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const LONGUEUR = 150;
     for (const sens of [1, -1]) {
-      for (const [rayon, force] of [[1.1, 1], [2.6, 0.45]] as const) {
-        const geo = new THREE.ConeGeometry(rayon, LONGUEUR, 20, 8, true);
-        // (Le sommet du cône est dans la lanterne ; il s'ouvre vers le large, en penchant à peine vers la mer.)
+      for (const [depart, bout, force] of [[0.45, 4.2, 0.4], [0.9, 10, 0.11]] as const) {
+        // (Le pinceau part de la lentille, presque parallèle ; il s'ouvre à peine vers le large et penche un peu vers la mer.)
+        const geo = new THREE.CylinderGeometry(depart, bout, LONGUEUR, 28, 10, true);
         geo.translate(0, -LONGUEUR / 2, 0);
         const pos = geo.attributes.position;
-        const couleurs = new Float32Array(pos.count * 3);
+        const loin = new Float32Array(pos.count);
+        const vif = new Float32Array(pos.count);
         for (let i = 0; i < pos.count; i++) {
-          const u = Math.min(1, -pos.getY(i) / LONGUEUR);
-          const v = force * Math.pow(1 - u, 1.6);
-          couleurs.set([v, v, v], i * 3);
+          loin[i] = Math.min(1, -pos.getY(i) / LONGUEUR);
+          vif[i] = force;
         }
-        geo.setAttribute('color', new THREE.BufferAttribute(couleurs, 3));
+        geo.setAttribute('aLoin', new THREE.BufferAttribute(loin, 1));
+        geo.setAttribute('aVif', new THREE.BufferAttribute(vif, 1));
         const cone = new THREE.Mesh(geo, this.matFaisceau);
-        cone.rotation.z = sens * (Math.PI / 2 - 0.04);
+        cone.rotation.z = sens * (Math.PI / 2 - PENTE_FAISCEAU);
+        cone.frustumCulled = false;
         this.faisceau.add(cone);
       }
+      // La lentille : un œil de verre qui tourne avec le faisceau, de chaque côté de la lampe.
+      const lentille = new THREE.Mesh(new THREE.SphereGeometry(0.55, 18, 12), this.lueurs);
+      lentille.scale.set(0.35, 1, 1);
+      lentille.position.x = sens * 0.55;
+      this.faisceau.add(lentille);
+      // Et la vraie lumière : un pinceau qui balaie la mer, la côte et les bateaux quand le faisceau passe.
+      const balai = new THREE.SpotLight(0xfff0c0, 0, 260, 0.2, 0.85, 0.25);
+      balai.position.copy(lumiere.position);
+      this.scene.add(balai, balai.target);
+      this.balaisPhare.push(balai);
     }
-    this.faisceau.position.y = HAUT + 1.15;
+    // L'éclat : vu de loin, un phare est une étoile qui s'allume chaque fois que son faisceau passe sur vous.
+    {
+      const T = 256;
+      const toile = document.createElement('canvas');
+      toile.width = toile.height = T;
+      const c = toile.getContext('2d')!;
+      const halo = c.createRadialGradient(T / 2, T / 2, 0, T / 2, T / 2, T / 2);
+      halo.addColorStop(0, 'rgba(255,255,255,1)');
+      halo.addColorStop(0.08, 'rgba(255,246,214,0.95)');
+      halo.addColorStop(0.25, 'rgba(255,226,150,0.32)');
+      halo.addColorStop(0.6, 'rgba(255,205,110,0.07)');
+      halo.addColorStop(1, 'rgba(255,200,100,0)');
+      c.fillStyle = halo;
+      c.fillRect(0, 0, T, T);
+      // (Quatre aigrettes, comme sur une lumière vive vue à travers l'air humide.)
+      c.globalCompositeOperation = 'lighter';
+      for (const [l, h] of [[T, 5], [5, T]] as const) {
+        const trait = c.createRadialGradient(T / 2, T / 2, 0, T / 2, T / 2, T / 2);
+        trait.addColorStop(0, 'rgba(255,244,210,0.75)');
+        trait.addColorStop(1, 'rgba(255,230,170,0)');
+        c.fillStyle = trait;
+        c.fillRect((T - l) / 2, (T - h) / 2, l, h);
+      }
+      const carte = new THREE.CanvasTexture(toile);
+      carte.colorSpace = THREE.SRGBColorSpace;
+      const eclat = new THREE.Sprite(new THREE.SpriteMaterial({ map: carte, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+      eclat.visible = false;
+      this.scene.add(eclat);
+      this.eclatPhare = eclat;
+    }
+    this.faisceau.position.y = HAUT + 2.15;
     g.add(this.faisceau);
     g.position.set(PHARE.x, hauteurTerrain(PHARE.x, PHARE.z), PHARE.z);
     // (La maison du gardien est du côté de la terre.)
-    g.rotation.y = Math.atan2(PHARE.z, -PHARE.x);
+    g.rotation.y = CAP_PHARE;
     g.visible = false;
     this.scene.add(g);
   }
@@ -1237,11 +1501,43 @@ export class Monde {
   }
 
   /** Le faisceau du phare tourne (et ne se voit que la nuit, ou dans la tempête) ; les poissons de l'aquarium nagent. */
-  private majAmenagements(dt: number, t: number): void {
+  private majAmenagements(dt: number, t: number, camera: THREE.Camera): void {
     if (this.phare.visible && this.matFaisceau) {
       this.faisceau.rotation.y -= dt * 0.55;
-      this.matFaisceau.opacity = 0.5 * Math.max(this.nuit, 0.7 * TEMPETE.force);
-      this.faisceau.visible = this.matFaisceau.opacity > 0.004;
+      const force = Math.max(this.nuit, 0.7 * TEMPETE.force);
+      this.matFaisceau.uniforms.uForce.value = force;
+      this.faisceau.visible = force > 0.01;
+      // Où pointent les deux faisceaux, dans le monde (ils sont opposés).
+      const cap = this.faisceau.rotation.y + CAP_PHARE;
+      const dx = Math.cos(cap);
+      const dz = -Math.sin(cap);
+      this.balaisPhare.forEach((balai, i) => {
+        const sens = i === 0 ? 1 : -1;
+        // (La vraie lumière penche plus que le pinceau qu'on voit : c'est son bord bas qui lèche la mer et la côte.)
+        balai.target.position.set(balai.position.x + sens * dx * 10, balai.position.y - 1.5, balai.position.z + sens * dz * 10);
+        // (Elle faiblit à peine avec la distance, et reste modeste : trop forte, elle saturait ce qu'elle touche de
+        // près — la lanterne, la galerie — et l'effet de halo étalait ce pixel aveuglé en un carré noir.)
+        balai.intensity = 14 * force;
+      });
+      // L'éclat : plus le faisceau pointe vers celui qui regarde, plus la lanterne l'éblouit ; de loin, elle reste
+      // un point vif (on la grossit avec la distance, comme une étoile ne rapetisse pas).
+      const eclat = this.eclatPhare;
+      if (eclat) {
+        const ex = camera.position.x - PHARE.x;
+        const ez = camera.position.z - PHARE.z;
+        const loin = Math.hypot(ex, ez) || 1;
+        const face = Math.abs((ex * dx + ez * dz) / loin);
+        const eclair = Math.pow(face, 90) + 0.35 * Math.pow(face, 12);
+        eclat.visible = force > 0.01;
+        (eclat.material as THREE.SpriteMaterial).opacity = force * Math.min(1, 0.5 + eclair);
+        eclat.scale.setScalar((3.5 + 9 * eclair) * (1 + loin / 70));
+        // (Juste devant la vitre de la lanterne, du côté de celui qui regarde : elle ne le cache pas, mais un rocher, si.)
+        const lampe = this.balaisPhare[0].position;
+        eclat.position.set(lampe.x + (ex / loin) * 1.9, lampe.y, lampe.z + (ez / loin) * 1.9);
+      }
+    } else if (this.eclatPhare) {
+      this.eclatPhare.visible = false;
+      for (const balai of this.balaisPhare) balai.intensity = 0;
     }
     if (this.aquarium.visible) {
       for (const f of this.poissonsAquarium) {
@@ -2448,8 +2744,15 @@ export class Monde {
       if (Math.hypot(x - DEPART.x, z - DEPART.z) < 7) continue;
       if (Math.hypot(x - CHANTIER.x, z - CHANTIER.z) < 6) continue;
       if (Math.hypot(x - EXPLORATION.x, z - EXPLORATION.z) < 6) continue;
-      if (Math.hypot(x - AQUARIUM.x, z - AQUARIUM.z) < 9 || Math.hypot(x - PHARE.x, z - PHARE.z) < 6 || Math.hypot(x - PANNEAU_PROJETS.x, z - PANNEAU_PROJETS.z) < 3) continue;
+      if (Math.hypot(x - AQUARIUM.x, z - AQUARIUM.z) < 9 || Math.hypot(x - ANCIEN_PHARE.x, z - ANCIEN_PHARE.z) < 6 || Math.hypot(x - PANNEAU_PROJETS.x, z - PANNEAU_PROJETS.z) < 3) continue;
       if (Math.abs(x - PONTON.x) < 4 && z > 40) continue;
+      // (Pas de palmier là où se dresse le phare : on ne le plante pas, mais le tirage reste le même pour les autres.)
+      if (Math.hypot(x - PHARE.x, z - PHARE.z) < 10) {
+        h();
+        h();
+        poses++;
+        continue;
+      }
       const modele = modeles[poses % modeles.length];
       const palmier = new THREE.Group();
       const tronc = new THREE.Mesh(modele.tronc, this.matTronc);
@@ -2882,11 +3185,18 @@ export class Monde {
       if (Math.hypot(x - RESTAURANT.x, z - RESTAURANT.z) < 10) continue;
       if (Math.hypot(x - DEPART.x, z - DEPART.z) < 14) continue;
       if (Math.hypot(x - EXPLORATION.x, z - EXPLORATION.z) < 6) continue;
-      if (Math.hypot(x - AQUARIUM.x, z - AQUARIUM.z) < 9 || Math.hypot(x - PHARE.x, z - PHARE.z) < 6 || Math.hypot(x - PANNEAU_PROJETS.x, z - PANNEAU_PROJETS.z) < 3) continue;
+      if (Math.hypot(x - AQUARIUM.x, z - AQUARIUM.z) < 9 || Math.hypot(x - ANCIEN_PHARE.x, z - ANCIEN_PHARE.z) < 6 || Math.hypot(x - PANNEAU_PROJETS.x, z - PANNEAU_PROJETS.z) < 3) continue;
       const r = new THREE.Mesh(modeles[poses % 3], MAT_PEINT);
       const taille = 0.4 + h() * 1.2;
       r.scale.set(taille * (1 + h() * 0.4), taille, taille * (1 + h() * 0.4));
       r.position.set(x, hauteurTerrain(x, z) + taille * 0.15, z);
+      // (Un gros rocher tombait juste devant le panneau des projets, un autre là où se dresse le phare : on ne les
+      // pose pas. Le tirage reste le même, pour que tous les autres rochers gardent leur place.)
+      if (Math.hypot(x - PANNEAU_PROJETS.x, z - PANNEAU_PROJETS.z) < 6.5 || Math.hypot(x - PHARE.x, z - PHARE.z) < 10) {
+        h();
+        poses++;
+        continue;
+      }
       if (taille > 1.15) {
         this.perchoirs.push(new THREE.Vector3(x, r.position.y + taille * 0.47, z));
         this.rochersPerches.push(r);
@@ -3053,7 +3363,7 @@ export class Monde {
       mur('facade', s * M.porte, M.avant, s * L, M.avant);
     }
     mur('facade', -M.porte, M.avant, M.porte, M.avant, 2.15, M.hauteur);
-    this.matMursMaison = new THREE.MeshStandardMaterial({ vertexColors: true });
+    this.matMursMaison = materiauBardage(THREE.FrontSide);
     for (const cote of Object.keys(cotes) as CoteMaison[]) {
       const pan = new THREE.Mesh(fusionner(cotes[cote]), this.matMursMaison);
       pan.castShadow = true;
@@ -3064,6 +3374,7 @@ export class Monde {
 
     // Le toit à deux pentes (il couvre aussi le perron), ses pignons et sa faîtière.
     const toit: THREE.BufferGeometry[] = [];
+    const pignons: THREE.BufferGeometry[] = [];
     const bordArriere = M.arriere - 0.7;
     const bordAvant = MAISON.avant + 0.5;
     const faite = (bordArriere + bordAvant) / 2;
@@ -3086,12 +3397,27 @@ export class Monde {
       pignon.closePath();
       const geo = new THREE.ShapeGeometry(pignon);
       geo.rotateY(-Math.PI / 2);
-      toit.push(piece(geo, 0xeee3c6, s * L, M.hauteur, 0));
+      // (Au nu du mur, côté dehors : le bardage monte jusqu'au faîte sans décrochement.)
+      pignons.push(piece(geo, 0xeee3c6, s * (L + E), M.hauteur, 0));
     }
     toit.push(boite(0x8f3523, L * 2 + 1.3, 0.1, 0.22, 0, M.hauteur + montee + 0.06, faite));
     const couverture = assembler(toit, MAT_PEINT_DOUBLE);
+    // (Les pignons sont bardés comme les murs ; ils s'effacent avec le toit quand on est dans la maison.)
+    couverture.add(new THREE.Mesh(fusionner(pignons), materiauBardage(THREE.DoubleSide)));
     groupe.add(couverture);
     this.toitMaison = couverture;
+    // Une lanterne pend au milieu du plafond : la nuit, elle éclaire la pièce (les trophées, les cannes, les chapeaux).
+    {
+      const y = M.hauteur - 0.55;
+      groupe.add(assembler([cylindre(0x3a2a1a, 0.012, 0.45, 0, M.hauteur - 0.22, MILIEU_MAISON), cylindre(0x2b2d42, 0.11, 0.03, 0, y + 0.13, MILIEU_MAISON), cylindre(0x2b2d42, 0.09, 0.025, 0, y - 0.13, MILIEU_MAISON)]));
+      const verre = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), this.lueurs);
+      verre.position.set(0, y, MILIEU_MAISON);
+      groupe.add(verre);
+      const lumiere = new THREE.PointLight(0xffd9a0, 0, 13, 1.3);
+      lumiere.position.set(0, y - 0.1, MILIEU_MAISON);
+      groupe.add(lumiere);
+      this.lampes.push(lumiere);
+    }
     this.scene.add(groupe);
 
     // On ne traverse pas les murs : une rangée de petits obstacles le long de chacun, sauf dans la porte.
@@ -3252,7 +3578,10 @@ export class Monde {
       cogner(EXPLORATION.x, EXPLORATION.z, EXPLORATION.rayon + b.rayon, false);
       cogner(PANNEAU_PROJETS.x, PANNEAU_PROJETS.z, PANNEAU_PROJETS.rayon + b.rayon, false);
       if (ILE.aquarium) cogner(AQUARIUM.x, AQUARIUM.z, AQUARIUM.rayon + b.rayon, false);
-      if (ILE.phare) cogner(PHARE.x, PHARE.z, PHARE.rayon + b.rayon, false);
+      if (ILE.phare) {
+        cogner(PHARE.x, PHARE.z, PHARE.rayon + b.rayon, false);
+        cogner(MAISON_PHARE.x, MAISON_PHARE.z, MAISON_PHARE.rayon + b.rayon, false);
+      }
       cogner(0, 0, RAYON_RIVAGE + 14, true);
 
       b.maillage.position.set(b.x, b.y, b.z);
@@ -3320,7 +3649,7 @@ export class Monde {
 
     const toile = new THREE.ConeGeometry(1.7, 0.6, 24);
     const couleursParasol = [0xe63946, 0x2a9d8f, 0xf4a261, 0x3a86ff, 0xff70a6];
-    [[-42, 50], [47, 52], [118, 49], [203, 51], [292, 50]].forEach(([degres, d], i) => {
+    [[-42, 50], [47, 52], [100, 49], [203, 51], [292, 50]].forEach(([degres, d], i) => {
       const p = surPlage(degres, d);
       const ry = h() * 6;
       const teinte = couleursParasol[i % couleursParasol.length];
@@ -3971,12 +4300,16 @@ vFogDepth *= 0.55;`);
     for (const ilot of ILOTS) {
       if (ilot.rocheux) {
         // Un gros bloc au milieu, une couronne de blocs autour, et quelques écueils dans l'eau.
-        rocher(ilot.x, ilot.z, ilot.rayon * 0.5, 0.1);
+        const bloc = rocher(ilot.x, ilot.z, ilot.rayon * 0.5, 0.1);
+        // (Les géants de la haute mer se dressent comme des dents : on les voit de très loin.)
+        if (ilot.lointain) bloc.scale.y *= 1.6;
+        if (ilot.lointain) this.rochersLointains.push({ roche: bloc, ilot });
         const nombre = 7 + Math.floor(h() * 3);
         for (let i = 0; i < nombre; i++) {
           const a = (i / nombre) * Math.PI * 2 + h() * 0.5;
           const d = ilot.rayon * (0.45 + h() * 0.4);
-          rocher(ilot.x + Math.sin(a) * d, ilot.z + Math.cos(a) * d, ilot.rayon * (0.22 + h() * 0.2));
+          const roche = rocher(ilot.x + Math.sin(a) * d, ilot.z + Math.cos(a) * d, ilot.rayon * (0.22 + h() * 0.2));
+          if (ilot.lointain) this.rochersLointains.push({ roche, ilot });
         }
         for (let i = 0; i < 5; i++) {
           const a = h() * Math.PI * 2;
@@ -4005,6 +4338,7 @@ vFogDepth *= 0.55;`);
         palmier.scale.setScalar(0.8 + h() * 0.4);
         OBSTACLES.push({ x, z, rayon: 0.4 * palmier.scale.x, haut: Infinity });
         this.scene.add(palmier);
+        if (ilot.lointain) this.palmiersLointains.push({ tronc, ilot });
       }
       for (let i = 0; i < 4; i++) {
         const a = h() * Math.PI * 2;
@@ -4647,7 +4981,7 @@ vFogDepth *= 0.55;`);
 
   maj(dt: number, t: number, camera: THREE.Camera): void {
     horloge.value = t;
-    this.majAmenagements(dt, t);
+    this.majAmenagements(dt, t, camera);
     this.majDetails(camera);
     // Le hamac se balance doucement, d'autant plus fort que le vent souffle (et que les rafales passent), à son
     // rythme de pendule : un aller-retour en trois secondes environ.

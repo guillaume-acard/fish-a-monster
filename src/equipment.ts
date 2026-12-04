@@ -84,10 +84,15 @@ export class Equipement {
     });
   }
 
-  ouvrir(): void {
+  /** `vers` : la colonne à désigner en ouvrant (quand on vient de regarder ses cannes ou ses moulinets, à la maison). */
+  ouvrir(vers?: 'cannes' | 'moulinets'): void {
     this.ouvert = true;
     this.racine.classList.remove('cache');
     this.rendre();
+    if (!vers) return;
+    const colonne = this.racine.querySelector<HTMLElement>(`[data-colonne="${vers}"]`);
+    colonne?.classList.add('vise');
+    colonne?.scrollIntoView({ block: 'nearest' });
   }
 
   fermer(): void {
@@ -171,8 +176,8 @@ export class Equipement {
       <div class="stats-materiel"><h3>Performances de mon matériel</h3>${performances}</div>
       <div class="outils-equipement"><h3>Mes outils</h3>${outils}</div>
       <div class="colonnes trois">
-        <div><h3>Ma canne</h3><div class="defilant">${cannes}</div></div>
-        <div><h3>Mon moulinet</h3><div class="defilant">${moulinets}</div></div>
+        <div data-colonne="cannes"><h3>Ma canne</h3><div class="defilant">${cannes}</div></div>
+        <div data-colonne="moulinets"><h3>Mon moulinet</h3><div class="defilant">${moulinets}</div></div>
         <div><h3>Mon leurre</h3><div class="defilant">${leurres}</div></div>
       </div>`;
     this.racine.querySelectorAll('.defilant').forEach((d, i) => (d.scrollTop = defilements[i] ?? 0));

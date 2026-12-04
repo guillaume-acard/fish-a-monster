@@ -31,6 +31,8 @@ export interface Espece {
   moment?: Moment;
   /** Quelques mots sur le vrai poisson, à lire dans la Collection une fois qu'on l'a attrapé. */
   description?: string;
+  /** Une légende de l'île (voir legendes.ts) : un spécimen unique de cette espèce, qui a son nom et son combat. */
+  legende?: string;
 }
 
 export type Moment = 'aube' | 'jour' | 'soir' | 'nuit';
@@ -111,6 +113,23 @@ export function tirerPoisson(
     if (tirage < 0) return normaux[i];
   }
   return auHasard(normaux.length ? normaux : ESPECES.filter((e) => e.zones.includes(zone) && !e.chanceSpeciale));
+}
+
+/**
+ * Part des poissons de passage, à cet endroit, que ce leurre peut tenter (0 : aucun ; 1 : tous). Avec un appât de
+ * spécialiste, là où aucune de ses proies ne vit, personne ne vient ; et là où elles sont rares, il faut patienter.
+ */
+export function partDesProies(zone: Zone, distanceRivage: number, attirance: (espece: Espece) => number): number {
+  const presents = ESPECES.filter((e) => e.zones.includes(zone) && distanceRivage >= (e.distanceMin ?? 0) && !e.chanceSpeciale);
+  let total = 0;
+  let proies = 0;
+  for (const e of presents) {
+    const voisins = presents.filter((autre) => autre.rarete === e.rarete).length;
+    const poids = (CHANCES[zone][e.rarete] * presence(e.rarete, distanceRivage)) / voisins;
+    total += poids;
+    if (attirance(e) > 0) proies += poids;
+  }
+  return total > 0 ? proies / total : 0;
 }
 
 /** Poids au hasard dans la fourchette : les gros sont plus rares, la chance aide. */

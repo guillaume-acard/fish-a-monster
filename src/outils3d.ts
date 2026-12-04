@@ -19,6 +19,10 @@ export function generateur(graine: number): () => number {
 export const MAT_PEINT = grefferMatiere(new THREE.MeshStandardMaterial({ vertexColors: true }));
 export const MAT_PEINT_DOUBLE = grefferMatiere(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }));
 
+/** Les coques des bateaux : la même matière, avec en plus les bordés, l'usure et la ligne de flottaison. */
+export const MAT_COQUE_BORDEE = grefferMatiere(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'coque-bordee', 'bordee');
+export const MAT_COQUE_LISSE = grefferMatiere(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'coque-lisse', 'lisse');
+
 const _couleur = new THREE.Color();
 const _matrice = new THREE.Matrix4();
 const _quaternion = new THREE.Quaternion();

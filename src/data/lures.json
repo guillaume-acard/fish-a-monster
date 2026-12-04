@@ -59,6 +59,70 @@
       }
     },
     {
+      "id": "pate",
+      "nom": "Pâte au fromage",
+      "description": "Une boulette de pain et de fromage. Le mulet et la vieille en sont fous ; aucun autre poisson n'y touche. Mangée à chaque touche.",
+      "prix": 8,
+      "appat": true,
+      "attente": 0.6,
+      "raretes": {},
+      "poissons": {},
+      "seulement": [
+        "mulet",
+        "vieille"
+      ]
+    },
+    {
+      "id": "ver-de-vase",
+      "nom": "Ver de vase",
+      "description": "Un gros ver des sables, à poser sur le fond. Il ne tente que les poissons plats et les fouisseurs : sole, turbot, raie, rouget, flétan. Mangé à chaque touche.",
+      "prix": 30,
+      "appat": true,
+      "attente": 0.65,
+      "raretes": {},
+      "poissons": {},
+      "seulement": [
+        "sole",
+        "turbot",
+        "raie",
+        "rouget",
+        "fletan"
+      ]
+    },
+    {
+      "id": "seiche",
+      "nom": "Lanière de seiche",
+      "description": "Une lanière blanche qui ondule devant les trous de roche. Seuls les poissons embusqués s'y laissent prendre : congre, mérou, rascasse, saint-pierre. Mangée à chaque touche.",
+      "prix": 80,
+      "appat": true,
+      "attente": 0.7,
+      "raretes": {},
+      "poissons": {},
+      "seulement": [
+        "congre",
+        "merou",
+        "rascasse",
+        "saint-pierre"
+      ]
+    },
+    {
+      "id": "vif",
+      "nom": "Sardine vivante",
+      "description": "Une sardine bien vive, piquée par le dos. Elle affole les grands chasseurs du large — thons, espadon, barracuda, coryphène — et rien d'autre. Mangée à chaque touche.",
+      "prix": 220,
+      "appat": true,
+      "attente": 0.7,
+      "raretes": {},
+      "poissons": {},
+      "seulement": [
+        "thon-germon",
+        "thon-rouge",
+        "espadon",
+        "barracuda",
+        "coryphene"
+      ]
+    },
+    {
       "id": "cuillere",
       "nom": "Cuillère brillante",
       "description": "Elle tourne et brille quand on la ramène vite : parfaite pour les chasseurs rapides. Sans bouchon. Les poissons plats l'ignorent.",
@@ -144,6 +208,21 @@
         "fletan": 2.5
       },
       "proieMin": 1
+    },
+    {
+      "id": "krill",
+      "nom": "Krill des abysses",
+      "description": "Une grappe de petites crevettes qui luisent dans le noir. Seuls les géants des grands fonds montent la chercher : régalec, cœlacanthe, poisson-lune. Mangé à chaque touche.",
+      "prix": 1800,
+      "appat": true,
+      "attente": 0.75,
+      "raretes": {},
+      "poissons": {},
+      "seulement": [
+        "regalec",
+        "coelacanthe",
+        "poisson-lune"
+      ]
     },
     {
       "id": "appat-sanglant",

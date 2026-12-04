@@ -26,7 +26,15 @@ export interface Leurre {
   ramener?: 'lent' | 'rapide';
   /** Les poissons qui ne pèsent jamais plus que ce poids (en kg) sont trop petits pour avaler ce leurre. */
   proieMin?: number;
+  /**
+   * Appât de spécialiste : seuls ces poissons-là y mordent (et ils en raffolent). Là où aucun d'eux ne vit,
+   * rien ne mord du tout : il faut savoir où, et quoi, on vient chercher.
+   */
+  seulement?: string[];
 }
+
+/** De combien un appât de spécialiste multiplie l'envie des poissons qu'il vise. */
+const ENVIE_SPECIALISTE = 6;
 
 /** Moulinets par seconde (ESPACE) qui donnent la bonne nage à un leurre sans bouchon. */
 export const VITESSES_RAMENE = { lent: [0.9, 2.6], rapide: [3.0, 7.5] } as const;
@@ -64,6 +72,7 @@ export function nombreDeLeurres(partie: Partie, leurre: Leurre): number {
 
 /** De combien ce leurre multiplie les chances de voir mordre ce poisson. */
 export function attirance(leurre: Leurre, espece: Espece): number {
+  if (leurre.seulement) return leurre.seulement.includes(espece.id) ? ENVIE_SPECIALISTE : 0;
   // Un poisson trop petit pour ce leurre ne l'avale pas (une sardine n'attaque pas un calmar) ; un poisson juste
   // assez gros s'y risque moins volontiers.
   if (leurre.proieMin) {
@@ -86,6 +95,13 @@ export function retirerLeurre(partie: Partie, leurre: Leurre): number {
 export function effetsDuLeurre(leurre: Leurre): { attire: string[]; repousse: string[] } {
   const attire: string[] = [];
   const repousse: string[] = [];
+  if (leurre.seulement) {
+    for (const id of leurre.seulement) {
+      const nom = ESPECES.find((e) => e.id === id)?.nom;
+      if (nom) attire.push(nom);
+    }
+    return { attire: [`seulement ${attire.join(', ')}`], repousse: ['tous les autres poissons : aucun n’y touche'] };
+  }
   for (const [id, k] of Object.entries(leurre.poissons)) {
     const nom = ESPECES.find((e) => e.id === id)?.nom;
     if (!nom) continue;
@@ -176,6 +192,50 @@ export function creerLeurre(id: string): THREE.Group {
       p.push(boite(0xf58a5b, 0.06, 0.01, 0.055, -0.005, -0.235, 0, 0, 0, 0.9));
       p.push(cylindre(0xf7c4a0, 0.003, 0.12, -0.1, -0.08, 0.012, 0, 0, 0.6), cylindre(0xf7c4a0, 0.003, 0.12, -0.1, -0.08, -0.012, 0, 0, 0.6));
       p.push(boule(0x111111, 0.007, -0.08, -0.1, 0.02), boule(0x111111, 0.007, -0.08, -0.1, -0.02));
+      break;
+    }
+    case 'pate':
+      // Une boulette de pâte jaune pâle pétrie autour de l'hameçon, avec quelques miettes.
+      p.push(...hamecon(0));
+      p.push(boule(0xf2d98a, 0.06, -0.04, -0.15, 0, 1.1, 0.95, 1), boule(0xe8c66a, 0.035, -0.07, -0.11, 0.02), boule(0xf7e6ad, 0.03, -0.01, -0.19, -0.02));
+      p.push(boule(0xf7e6ad, 0.012, 0.03, -0.26, 0.01), boule(0xe8c66a, 0.01, -0.1, -0.24, -0.01));
+      break;
+    case 'ver-de-vase': {
+      // Un gros ver sombre et annelé, enfilé sur l'hameçon, la queue qui pend en boucle.
+      p.push(...hamecon(0));
+      for (let i = 0; i < 16; i++) {
+        const y = -0.02 - i * 0.02;
+        const x = i < 7 ? 0 : Math.sin((i - 7) * 0.7) * 0.05 - 0.03;
+        p.push(boule(i % 2 ? 0x7a3b2e : 0x5e2a22, 0.026 - Math.max(0, i - 11) * 0.004, x, y, Math.sin(i * 0.9) * 0.01, 1, 0.8, 1));
+      }
+      break;
+    }
+    case 'seiche':
+      // Une longue lanière blanche, fendue en deux pointes, piquée par le haut.
+      p.push(...hamecon(0, 0, 1.2));
+      p.push(boite(0xf4f1ea, 0.07, 0.2, 0.012, -0.03, -0.17, 0, 0, 0, 0.12), boite(0xe9e2d6, 0.05, 0.14, 0.01, -0.02, -0.2, 0.012, 0, 0, 0.05));
+      p.push(boite(0xf4f1ea, 0.03, 0.16, 0.01, -0.07, -0.34, 0, 0, 0, 0.3), boite(0xf4f1ea, 0.03, 0.16, 0.01, 0.0, -0.35, 0, 0, 0, -0.15));
+      p.push(boule(0xc9b8d6, 0.012, -0.03, -0.12, 0.012), boule(0xc9b8d6, 0.01, -0.02, -0.2, 0.014));
+      break;
+    case 'vif':
+      // Une vraie sardine, piquée par le dos : dos bleu-vert, flancs d'argent, œil rond, queue fourchue.
+      p.push(...hamecon(0, 0, 1.1));
+      p.push(boule(0x2f7f8a, 0.045, -0.05, -0.15, 0, 2.4, 0.7, 0.55), boule(0xdfe9ef, 0.043, -0.05, -0.165, 0, 2.3, 0.62, 0.5));
+      p.push(boite(0x2f7f8a, 0.05, 0.07, 0.006, 0.075, -0.15, 0, 0, 0, Math.PI / 4));
+      for (const z of [-0.022, 0.022]) p.push(boule(0xffffff, 0.011, -0.13, -0.145, z), boule(0x111111, 0.007, -0.134, -0.145, z * 1.2));
+      break;
+    case 'krill': {
+      // Une grappe de petites crevettes translucides, qui luisent d'une lueur bleu-vert.
+      p.push(...hamecon(0));
+      const lueur = new THREE.MeshBasicMaterial({ color: 0x8ff7ff });
+      for (let i = 0; i < 9; i++) {
+        const a = i * 2.4;
+        const grain = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), lueur);
+        grain.scale.set(1.6, 0.8, 0.8);
+        grain.position.set(-0.04 + Math.cos(a) * 0.045, -0.1 - i * 0.017, Math.sin(a) * 0.04);
+        grain.rotation.z = a;
+        g.add(grain);
+      }
       break;
     }
     case 'cuillere':

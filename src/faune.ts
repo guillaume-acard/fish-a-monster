@@ -22,6 +22,8 @@ export interface AutourDeLaFaune {
   bateau: { x: number; z: number; angle: number; vitesse: number } | null;
   /** Combien de poissons il porte dans son seau (le chat s'y intéresse). */
   poissons: number;
+  /** L'appareil photo, quand il est levé : où il est et vers où il pointe (le singe n'aime pas ça). */
+  viseur?: { x: number; y: number; z: number; dx: number; dy: number; dz: number } | null;
 }
 
 const BAS = new THREE.Vector3(0, -1, 0);
@@ -491,34 +493,192 @@ interface Lezard {
   fuite: number;
 }
 
+/**
+ * Un corps tout en longueur, modelé d'une seule pièce le long de l'axe x : à chaque `station` [x, demi-largeur,
+ * demi-hauteur, hauteur du milieu], une section ovale au ventre aplati. Entre deux stations, la forme est lissée.
+ */
+function fuseau(stations: [number, number, number, number][], anneaux: number, cotes: number, ventre = 0.55): THREE.BufferGeometry {
+  const n = stations.length;
+  const lisse = (k: number, u: number): number => {
+    // (Catmull-Rom : la courbe passe par chaque station sans faire d'angle.)
+    const s = u * (n - 1);
+    const a = Math.min(n - 2, Math.floor(s));
+    const t = s - a;
+    const p0 = stations[Math.max(0, a - 1)][k];
+    const p1 = stations[a][k];
+    const p2 = stations[a + 1][k];
+    const p3 = stations[Math.min(n - 1, a + 2)][k];
+    return 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t * t * t);
+  };
+  const points: number[] = [];
+  for (let a = 0; a <= anneaux; a++) {
+    const u = a / anneaux;
+    const x = lisse(0, u);
+    const l = Math.max(0.0004, lisse(1, u));
+    const h = Math.max(0.0004, lisse(2, u));
+    const y = lisse(3, u);
+    for (let c = 0; c < cotes; c++) {
+      const angle = (c / cotes) * Math.PI * 2;
+      const s = Math.sin(angle);
+      points.push(x, y + h * (s < 0 ? s * ventre : s), Math.cos(angle) * l);
+    }
+  }
+  // Les deux bouts sont fermés par un point au milieu.
+  const debut = points.length / 3;
+  points.push(stations[0][0], stations[0][3], 0, stations[n - 1][0], stations[n - 1][3], 0);
+  const index: number[] = [];
+  for (let a = 0; a < anneaux; a++) {
+    for (let c = 0; c < cotes; c++) {
+      const p = a * cotes + c;
+      const q = a * cotes + ((c + 1) % cotes);
+      index.push(p, q, p + cotes, q, q + cotes, p + cotes);
+    }
+  }
+  for (let c = 0; c < cotes; c++) {
+    const d = (c + 1) % cotes;
+    index.push(debut, d, c, debut + 1, anneaux * cotes + c, anneaux * cotes + d);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  geo.setIndex(index);
+  geo.computeVertexNormals();
+  // (Selon le sens des stations, les faces peuvent regarder dedans : on les retourne si c'est le cas.)
+  if (stations[n - 1][0] > stations[0][0]) geo.index!.array.reverse();
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const _os = new THREE.Vector3();
+const _versOs = new THREE.Quaternion();
+const _matOs = new THREE.Matrix4();
+const AXE_OS = new THREE.Vector3(0, 1, 0);
+/** Un os de patte ou un doigt : un tronc de cône tendu de `a` à `b`, de rayon `ra` puis `rb`. */
+function segment(couleur: number, a: [number, number, number], b: [number, number, number], ra: number, rb: number, cotes = 8): THREE.BufferGeometry {
+  _os.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const longueur = _os.length();
+  const geo = teinter(new THREE.CylinderGeometry(rb, ra, longueur, cotes, 1), couleur);
+  _versOs.setFromUnitVectors(AXE_OS, _os.normalize());
+  geo.applyMatrix4(_matOs.compose(new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2), _versOs, new THREE.Vector3(1, 1, 1)));
+  return geo;
+}
+
+/** Peint le dessous d'un modèle d'une couleur plus claire (le ventre), avec un fondu sur les flancs. */
+function eclaircirVentre(geo: THREE.BufferGeometry, milieu: number, epaisseur: number, ventre: number): THREE.BufferGeometry {
+  const pos = geo.attributes.position;
+  const couleurs = geo.attributes.color;
+  const clair = new THREE.Color(ventre);
+  const c = new THREE.Color();
+  for (let k = 0; k < pos.count; k++) {
+    const part = Math.min(1, Math.max(0, (milieu - pos.getY(k)) / epaisseur + 0.35));
+    c.fromBufferAttribute(couleurs, k).lerp(clair, part);
+    couleurs.setXYZ(k, c.r, c.g, c.b);
+  }
+  return geo;
+}
+
 /** Un lézard vert d'une trentaine de centimètres, la tête vers +x, à plat sur le plan (x, z). */
 function creerLezard(): Pick<Lezard, 'groupe' | 'queue' | 'pattes'> {
   const groupe = new THREE.Group();
   const peau = matiere('lezard', 0.5);
   const dos = 0xdfe8cf;
-  groupe.add(
-    modele([boule(dos, 1, 0, 0.018, 0, 0.07, 0.017, 0.024), boule(dos, 1, 0.085, 0.021, 0, 0.035, 0.016, 0.022), boule(dos, 1, 0.115, 0.019, 0, 0.022, 0.011, 0.015)], peau, 9),
-    modele([boule(0x0a0a0a, 0.006, 0.095, 0.032, 0.016), boule(0x0a0a0a, 0.006, 0.095, 0.032, -0.016)], MAT_LISSE),
+  const ventre = 0xf6f1d6;
+  // Le corps, du bout du museau à la naissance de la queue : le museau pointu, la tête large aux tempes, le cou
+  // étranglé, les épaules, le ventre rond et le bassin.
+  const corps = teinter(
+    fuseau(
+      [
+        [0.152, 0.003, 0.002, 0.0165],
+        [0.144, 0.009, 0.006, 0.017],
+        [0.13, 0.014, 0.009, 0.019],
+        [0.112, 0.0185, 0.0125, 0.021],
+        [0.096, 0.0185, 0.0125, 0.021],
+        [0.082, 0.0135, 0.0105, 0.019],
+        [0.064, 0.0175, 0.0125, 0.018],
+        [0.036, 0.0235, 0.0155, 0.019],
+        [0.004, 0.026, 0.017, 0.019],
+        [-0.028, 0.0235, 0.0155, 0.018],
+        [-0.05, 0.0185, 0.013, 0.017],
+        [-0.066, 0.0135, 0.0115, 0.016],
+      ],
+      44,
+      18,
+    ),
+    dos,
   );
-  // La queue : quatre tronçons de plus en plus fins, qui ondulent.
+  eclaircirVentre(corps, 0.016, 0.012, ventre);
+  // Les arcades au-dessus des yeux, les narines, et la gorge un peu gonflée.
+  const details: THREE.BufferGeometry[] = [corps];
+  for (const cote of [-1, 1]) {
+    details.push(piece(new THREE.SphereGeometry(1, 12, 8), dos, 0.107, 0.0295, cote * 0.0125, 0, 0, 0, 0.011, 0.0055, 0.0065));
+    details.push(piece(new THREE.SphereGeometry(1, 8, 6), 0x5a6b45, 0.146, 0.0205, cote * 0.0045, 0, 0, 0, 0.0016, 0.0012, 0.0012));
+  }
+  details.push(piece(new THREE.SphereGeometry(1, 12, 8), ventre, 0.1, 0.0125, 0, 0, 0, 0, 0.02, 0.0075, 0.0125));
+  groupe.add(modele(details, peau, 9));
+  // Les yeux : un globe sombre et brillant sous l'arcade, cerclé d'une paupière claire.
+  const yeux: THREE.BufferGeometry[] = [];
+  for (const cote of [-1, 1]) {
+    yeux.push(piece(new THREE.SphereGeometry(1, 14, 10), 0x0a0a0a, 0.108, 0.0265, cote * 0.0165, 0, 0, 0, 0.0052, 0.0052, 0.0036));
+    yeux.push(piece(new THREE.TorusGeometry(0.0052, 0.0012, 6, 16), 0xc9b458, 0.108, 0.0265, cote * 0.0172));
+  }
+  groupe.add(modele(yeux, MAT_LISSE));
+  // La queue : huit tronçons de plus en plus fins, emboîtés, qui ondulent.
   const queue: THREE.Group[] = [];
   let parent: THREE.Object3D = groupe;
-  for (let k = 0; k < 4; k++) {
+  const TRONCONS = 8;
+  const PAS = 0.026;
+  const rayon = (k: number) => 0.0125 * Math.pow(1 - k / (TRONCONS + 0.35), 1.25) + 0.0009;
+  for (let k = 0; k < TRONCONS; k++) {
     const troncon = new THREE.Group();
-    troncon.position.set(k === 0 ? -0.06 : -0.045, k === 0 ? 0.016 : 0, 0);
-    const r = 0.013 * Math.pow(0.68, k);
-    troncon.add(modele([boule(dos, 1, -0.024, 0, 0, 0.03, r, r)], peau, 9));
+    troncon.position.set(k === 0 ? -0.06 : -PAS, k === 0 ? 0.016 : 0, 0);
+    const r0 = rayon(k);
+    const r1 = rayon(k + 1);
+    const dernier = k === TRONCONS - 1;
+    const geo = teinter(
+      fuseau(
+        [
+          [0.004, r0 * 0.96, r0 * 0.9, 0],
+          [-PAS * 0.5, (r0 + r1) / 2, ((r0 + r1) / 2) * 0.92, 0],
+          [-PAS - 0.003, dernier ? 0.0004 : r1, dernier ? 0.0004 : r1 * 0.92, 0],
+        ],
+        6,
+        12,
+        0.8,
+      ),
+      dos,
+    );
+    eclaircirVentre(geo, 0, r0, ventre);
+    troncon.add(modele([geo], peau, 9));
     parent.add(troncon);
     parent = troncon;
     queue.push(troncon);
   }
-  // Quatre pattes écartées, doigts posés à plat.
+  // Quatre pattes écartées : la cuisse, le genou plié, la jambe, puis la main à plat et ses cinq doigts en éventail.
   const pattes: THREE.Group[] = [];
   for (const cote of [-1, 1]) {
     for (const x of [0.045, -0.045]) {
+      const avant = x > 0;
       const patte = new THREE.Group();
-      patte.position.set(x, 0.014, cote * 0.02);
-      patte.add(modele([boite(dos, 0.01, 0.008, 0.04, 0, -0.003, cote * 0.02), boule(dos, 1, 0.004, -0.009, cote * 0.043, 0.014, 0.004, 0.012)], peau, 9));
+      patte.position.set(x, 0.014, cote * 0.019);
+      // (Le coude des pattes avant pointe vers l'arrière, le genou des pattes arrière vers l'avant.)
+      const genou: [number, number, number] = [avant ? -0.006 : 0.01, 0.006, cote * 0.02];
+      const pied: [number, number, number] = [avant ? 0.007 : -0.006, -0.0105, cote * (avant ? 0.036 : 0.04)];
+      const os: THREE.BufferGeometry[] = [
+        segment(dos, [0, 0, 0], genou, avant ? 0.0058 : 0.0072, avant ? 0.0042 : 0.005),
+        piece(new THREE.SphereGeometry(1, 10, 8), dos, genou[0], genou[1], genou[2], 0, 0, 0, avant ? 0.0044 : 0.0052),
+        segment(dos, genou, pied, avant ? 0.0042 : 0.005, 0.003),
+        // La paume, posée à plat.
+        piece(new THREE.SphereGeometry(1, 10, 8), dos, pied[0], pied[1] + 0.0005, pied[2], 0, 0, 0, 0.0052, 0.0022, 0.0048),
+      ];
+      const doigts = 5;
+      for (let d = 0; d < doigts; d++) {
+        // Les doigts s'ouvrent vers l'extérieur et vers l'avant ; ceux des pattes arrière sont plus longs.
+        const angle = (avant ? -0.35 : -0.9) + (d / (doigts - 1)) * (avant ? 1.9 : 2.1);
+        const longueur = (avant ? 0.011 : 0.014) * (1 - 0.28 * Math.abs(d - (avant ? 2 : 3)) / 2);
+        const bout: [number, number, number] = [pied[0] + Math.sin(angle) * longueur, -0.0128, pied[2] + cote * Math.cos(angle) * longueur];
+        os.push(segment(dos, [pied[0], pied[1], pied[2]], bout, 0.0013, 0.0006, 6));
+        os.push(piece(new THREE.SphereGeometry(1, 6, 5), 0x4a5638, bout[0], bout[1], bout[2], 0, 0, 0, 0.0008));
+      }
+      patte.add(modele(os, peau, 9));
       groupe.add(patte);
       pattes.push(patte);
     }
@@ -640,7 +800,7 @@ class Lezards {
       g.quaternion.copy(l.pose).multiply(this._q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, l.cap));
       g.scale.setScalar((l.mur ? 0.8 : 1.15) * (1 - 0.6 * l.fuite));
       const court = vitesse > 0 ? 1 : 0;
-      l.queue.forEach((t, k) => (t.rotation.y = Math.sin(l.phase * 0.5 - k * 0.9) * (0.1 + 0.25 * court)));
+      l.queue.forEach((t, k) => (t.rotation.y = Math.sin(l.phase * 0.5 - k * 0.55) * (0.055 + 0.13 * court) * (0.6 + k * 0.12)));
       l.pattes.forEach((p, k) => (p.rotation.y = Math.sin(l.phase + (k % 3 === 0 ? 0 : Math.PI)) * 0.6 * court));
     }
   }
@@ -1238,6 +1398,8 @@ interface Fou {
   depart: THREE.Vector3;
   cible: THREE.Vector3;
   t: number;
+  /** Il vient de crever la surface en remontant (1 → 0) : il danse sur l'eau et s'ébroue. */
+  sursaut: number;
 }
 
 const TAILLE_FOU = 1.9;
@@ -1252,6 +1414,8 @@ class Fous {
   private centre = new THREE.Vector3(0, 0, 160);
   private sejour = 0;
   surPlongeon: (x: number, z: number) => void = () => {};
+  /** Il ressort de l'eau (un petit remous, là où il crève la surface). */
+  surSortie: (x: number, z: number) => void = () => {};
 
   constructor(
     scene: THREE.Scene,
@@ -1279,6 +1443,7 @@ class Fous {
         depart: new THREE.Vector3(),
         cible: new THREE.Vector3(),
         t: 0,
+        sursaut: 0,
       });
     }
   }
@@ -1355,25 +1520,36 @@ class Fous {
         if (f.t >= 1) {
           this.surPlongeon(f.x, f.z);
           f.etat = 'sous';
-          f.chrono = hasard(1.2, 2.2);
-          f.oiseau.visible = false;
+          f.depart.set(f.x, f.y, f.z);
+          f.t = 0;
         }
       } else if (f.etat === 'sous') {
-        if (f.chrono <= 0) {
-          // Il ressort un peu plus loin, et flotte le temps d'avaler sa prise.
-          f.x += hasard(-2.5, 2.5);
-          f.z += hasard(-2.5, 2.5);
-          f.y = 0;
-          f.pique = 0;
+        // Sous l'eau : emporté par son élan, il s'enfonce encore, se redresse, et remonte comme un bouchon un peu
+        // plus loin, dans le sens où il a plongé. (On le suit des yeux sous la surface, sauf au plus profond.)
+        f.t = Math.min(1, f.t + dt / 1.5);
+        const u = f.t;
+        const avance = 3.4 * (1 - (1 - u) * (1 - u));
+        f.x = f.depart.x + Math.cos(f.cap) * avance;
+        f.z = f.depart.z - Math.sin(f.cap) * avance;
+        f.y = f.depart.y * (1 - u) - 1.4 * Math.sin(Math.PI * u) * (1 - 0.3 * u);
+        const nez = u < 0.42 ? -1.35 * (1 - u / 0.42) : 0.1 + 0.85 * Math.sin((Math.PI * (u - 0.42)) / 0.58);
+        f.pique += (nez - f.pique) * Math.min(1, dt * 8);
+        battement = 0;
+        f.oiseau.visible = f.y > -0.95;
+        if (u >= 1) {
+          // Il crève la surface : un remous, et il flotte le temps d'avaler sa prise.
+          this.surSortie(f.x, f.z);
           f.oiseau.visible = true;
           f.etat = 'flotte';
-          f.chrono = hasard(2, 4);
+          f.chrono = hasard(2.6, 4.4);
+          f.sursaut = 1;
         }
-        continue;
       } else if (f.etat === 'flotte') {
-        f.y = 0.03 + Math.sin(f.phase * 1.8) * 0.04;
+        // (L'élan de la remontée le soulève un instant au-dessus de l'eau ; il retombe, danse, et s'ébroue.)
+        f.sursaut *= Math.exp(-dt * 1.7);
+        f.y = 0.03 + Math.sin(f.phase * 1.8) * 0.04 + 0.2 * f.sursaut * Math.sin((1 - f.sursaut) * 8);
         f.pique += ((f.chrono > 1.2 ? 0.4 : 0) - f.pique) * Math.min(1, dt * 3);
-        battement = 0;
+        battement = f.sursaut > 0.22 && f.sursaut < 0.8 ? 1.5 : 0;
         if (f.chrono <= 0) {
           f.etat = 'envol';
           f.chrono = 2.4;
@@ -1392,9 +1568,11 @@ class Fous {
         }
       }
       // Les ailes : tendues en vol, rabattues en arrière pendant le plongeon, repliées sur l'eau.
-      const replie = f.etat === 'flotte' ? 1 : f.etat === 'plonge' ? 0.85 : 0;
-      f.repli += (replie - f.repli) * Math.min(1, dt * (f.etat === 'plonge' ? 7 : 4));
-      battreAiles(f.oiseau, f.phase * 0.6, battement * (1 - f.repli));
+      // (En s'ébrouant, il les entrouvre et les secoue vite, pour chasser l'eau.)
+      const secoue = f.etat === 'flotte' && battement > 0;
+      const replie = f.etat === 'flotte' ? (secoue ? 0.55 : 1) : f.etat === 'sous' ? 0.95 : f.etat === 'plonge' ? 0.85 : 0;
+      f.repli += (replie - f.repli) * Math.min(1, dt * (f.etat === 'plonge' ? 7 : secoue ? 9 : 4));
+      battreAiles(f.oiseau, f.phase * (secoue ? 2.6 : 0.6), battement * (1 - f.repli));
       for (const epaule of f.oiseau.userData.ailes as THREE.Object3D[]) {
         const cote = epaule.userData.cote as number;
         const poignet = epaule.userData.poignet as THREE.Object3D;
@@ -1403,7 +1581,9 @@ class Fous {
         poignet.rotation.z += 0.25 * f.repli;
         epaule.scale.setScalar(1 - 0.42 * f.repli);
       }
-      f.oiseau.position.set(f.x, f.y + (f.etat === 'flotte' ? 0.09 * TAILLE_FOU : 0), f.z);
+      // (Posé sur l'eau, il flotte haut ; en remontant, il rejoint cette assise sans à-coup.)
+      const assise = f.etat === 'flotte' ? 1 : f.etat === 'sous' ? f.t * f.t * f.t : 0;
+      f.oiseau.position.set(f.x, f.y + 0.09 * TAILLE_FOU * assise, f.z);
       f.oiseau.rotation.set(0, f.cap, f.pique, 'YXZ');
     }
   }
@@ -2338,6 +2518,708 @@ class Etoiles {
 
 // ---------- L'ensemble ----------
 
+// ---------- Les animaux des îles lointaines ----------
+// Au grand large, sur les îles où seul le chalutier mène : des macareux en bande sur les corniches et des iguanes
+// marins au soleil sur les îlots rocheux ; un crabe de cocotier qui grimpe aux palmiers à la tombée du jour et un
+// petit singe farceur sur les îlots de sable. Tous se photographient.
+
+/** Ce que le monde sait des îles lointaines : leurs rochers et leurs palmiers. */
+export interface DecorLointain {
+  rochersLointains: { roche: THREE.Mesh; ilot: Ilot }[];
+  palmiersLointains: { tronc: THREE.Mesh; ilot: Ilot }[];
+}
+
+/** Une matière au grain fin (plumes, écailles, poil, carapace) : un semis de points clairs et sombres, peint une fois. */
+const MAT_GRAIN = (() => {
+  const T = 128;
+  const toile = document.createElement('canvas');
+  toile.width = toile.height = T;
+  const c = toile.getContext('2d')!;
+  c.fillStyle = '#e4e4e4';
+  c.fillRect(0, 0, T, T);
+  const h = generateurPoils();
+  for (let i = 0; i < 900; i++) {
+    const v = h() < 0.5 ? 255 : 90;
+    c.fillStyle = `rgba(${v},${v},${v},${0.08 + h() * 0.16})`;
+    const r = 0.8 + h() * 2.4;
+    c.beginPath();
+    c.ellipse(h() * T, h() * T, r, r * (0.5 + h() * 0.6), h() * 3, 0, Math.PI * 2);
+    c.fill();
+  }
+  const t = new THREE.CanvasTexture(toile);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return rendreTrouble(new THREE.MeshStandardMaterial({ vertexColors: true, map: t, roughness: 0.75 }));
+})();
+
+const BOULE_FINE = new THREE.SphereGeometry(1, 22, 16);
+/** Une boule étirée, bien ronde (pour les corps, les têtes) : centre, puis demi-axes. */
+function ovale(couleur: number, x: number, y: number, z: number, sx: number, sy: number, sz: number, rx = 0, ry = 0, rz = 0): THREE.BufferGeometry {
+  return piece(BOULE_FINE, couleur, x, y, z, rx, ry, rz, sx, sy, sz);
+}
+
+const _raie = new THREE.Raycaster();
+const _dessus = new THREE.Vector3();
+/** Le point de ce rocher qui se trouve à la verticale de (x, z), et l'orientation de la pierre à cet endroit. */
+function surLaRoche(roche: THREE.Mesh, x: number, z: number): { point: THREE.Vector3; normale: THREE.Vector3 } | null {
+  roche.updateWorldMatrix(true, false);
+  _raie.set(_dessus.set(x, 80, z), BAS);
+  const touche = _raie.intersectObject(roche, false)[0];
+  if (!touche || !touche.face) return null;
+  const normale = touche.face.normal.clone().transformDirection(roche.matrixWorld);
+  if (normale.y < 0) normale.negate();
+  return { point: touche.point.clone(), normale };
+}
+
+/** L'axe d'un tronc de palmier, de son pied à sa couronne (dans le monde), et son rayon à chaque hauteur. */
+interface Tronc {
+  points: THREE.Vector3[];
+  rayons: number[];
+}
+
+function axeDuTronc(tronc: THREE.Mesh): Tronc {
+  tronc.updateWorldMatrix(true, false);
+  const pos = tronc.geometry.attributes.position;
+  let bas = Infinity;
+  let haut = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    bas = Math.min(bas, pos.getY(i));
+    haut = Math.max(haut, pos.getY(i));
+  }
+  // On coupe le tronc en tranches : le milieu de chaque tranche donne son axe (il est courbe), l'écart à l'axe son rayon.
+  const N = 14;
+  const somme = Array.from({ length: N }, () => ({ x: 0, y: 0, z: 0, n: 0, r: 0 }));
+  const tranche = (y: number) => Math.min(N - 1, Math.max(0, Math.floor(((y - bas) / (haut - bas)) * N)));
+  for (let i = 0; i < pos.count; i++) {
+    const s = somme[tranche(pos.getY(i))];
+    s.x += pos.getX(i);
+    s.y += pos.getY(i);
+    s.z += pos.getZ(i);
+    s.n++;
+  }
+  for (const s of somme) {
+    if (!s.n) continue;
+    s.x /= s.n;
+    s.y /= s.n;
+    s.z /= s.n;
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const s = somme[tranche(pos.getY(i))];
+    s.r += Math.hypot(pos.getX(i) - s.x, pos.getZ(i) - s.z) / s.n;
+  }
+  const echelle = tronc.matrixWorld.getMaxScaleOnAxis();
+  const pleines = somme.filter((s) => s.n > 0);
+  return { points: pleines.map((s) => new THREE.Vector3(s.x, s.y, s.z).applyMatrix4(tronc.matrixWorld)), rayons: pleines.map((s) => s.r * echelle) };
+}
+
+const _tangente = new THREE.Vector3();
+const _normale = new THREE.Vector3();
+const _binormale = new THREE.Vector3();
+const _base = new THREE.Matrix4();
+/**
+ * Pose un animal sur un tronc : à la part `s` de sa hauteur (0 : le pied, 1 : la couronne), du côté `phi` (angle
+ * autour du tronc). Sa tête (+x) pointe vers le haut du tronc, son dos (+y) vers l'extérieur.
+ */
+function poserSurTronc(g: THREE.Object3D, tronc: Tronc, s: number, phi: number, decolle = 0): void {
+  const n = tronc.points.length - 1;
+  const u = Math.min(0.999, Math.max(0, s)) * n;
+  const i = Math.floor(u);
+  const f = u - i;
+  const a = tronc.points[i];
+  const b = tronc.points[i + 1];
+  _tangente.subVectors(b, a).normalize();
+  // (Un repère autour du tronc : `phi` = 0 regarde vers +x du monde, autant que la pente du tronc le permet.)
+  _normale.set(1, 0, 0).addScaledVector(_tangente, -_tangente.x).normalize();
+  _binormale.crossVectors(_tangente, _normale);
+  const rayon = tronc.rayons[i] + (tronc.rayons[i + 1] - tronc.rayons[i]) * f;
+  const dehors = _normale.multiplyScalar(Math.cos(phi)).addScaledVector(_binormale, Math.sin(phi));
+  g.position.lerpVectors(a, b, f).addScaledVector(dehors, rayon + decolle);
+  _binormale.crossVectors(_tangente, dehors);
+  g.quaternion.setFromRotationMatrix(_base.makeBasis(_tangente, dehors, _binormale));
+}
+
+/** L'angle autour du tronc qui fait face à ce point du monde (voir `poserSurTronc`). */
+function coteDuTronc(tronc: Tronc, s: number, x: number, z: number): number {
+  const n = tronc.points.length - 1;
+  const i = Math.min(n - 1, Math.floor(Math.max(0, s) * n));
+  const a = tronc.points[i];
+  _tangente.subVectors(tronc.points[i + 1], a).normalize();
+  _normale.set(1, 0, 0).addScaledVector(_tangente, -_tangente.x).normalize();
+  _binormale.crossVectors(_tangente, _normale);
+  const dx = x - a.x;
+  const dz = z - a.z;
+  return Math.atan2(dx * _binormale.x + dz * _binormale.z, dx * _normale.x + dz * _normale.z);
+}
+
+/** Rayon du tronc à cette hauteur. */
+function rayonDuTronc(tronc: Tronc, s: number): number {
+  const n = tronc.rayons.length - 1;
+  const u = Math.min(0.999, Math.max(0, s)) * n;
+  const i = Math.floor(u);
+  return tronc.rayons[i] + (tronc.rayons[i + 1] - tronc.rayons[i]) * (u - i);
+}
+
+// ----- Le macareux -----
+
+interface Macareux {
+  groupe: THREE.Group;
+  tete: THREE.Group;
+  ailes: THREE.Group[];
+  cap: number;
+  phase: number;
+  /** Secondes avant de regarder ailleurs, et là où il regarde. */
+  chrono: number;
+  regard: number;
+  /** Il s'ébroue : ses ailes battent un instant (1 → 0). */
+  battement: number;
+}
+
+/** Un macareux debout, le bec vers +x : dos noir, ventre et joues blancs, gros bec rayé, pattes orange. */
+function creerMacareux(): Pick<Macareux, 'groupe' | 'tete' | 'ailes'> {
+  const groupe = new THREE.Group();
+  const NOIR = 0x1c1f24;
+  const BLANC = 0xf4f1e8;
+  const ORANGE = 0xf2711c;
+  // Le corps, dressé : le dos noir, le plastron blanc, la queue courte.
+  groupe.add(
+    modele(
+      [
+        ovale(NOIR, -0.012, 0.2, 0, 0.1, 0.15, 0.098, 0, 0, 0.18),
+        ovale(BLANC, 0.03, 0.185, 0, 0.082, 0.135, 0.084, 0, 0, 0.12),
+        ovale(NOIR, -0.1, 0.09, 0, 0.07, 0.022, 0.05, 0, 0, 0.5),
+        ovale(NOIR, 0.012, 0.325, 0, 0.07, 0.04, 0.072),
+      ],
+      MAT_GRAIN,
+      10,
+    ),
+  );
+  // Les pattes : courtes, orange vif, les doigts palmés bien à plat.
+  const pattes: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) {
+    pattes.push(segment(ORANGE, [0, 0.07, s * 0.04], [0.012, 0.012, s * 0.045], 0.013, 0.011));
+    pattes.push(piece(new THREE.CylinderGeometry(0.052, 0.052, 0.008, 3), ORANGE, 0.042, 0.006, s * 0.047, 0, Math.PI / 2, 0, 1, 1, 0.9));
+    for (const d of [-0.55, 0, 0.55]) pattes.push(segment(0x7a3208, [0.02, 0.011, s * 0.047], [0.02 + Math.cos(d) * 0.065, 0.011, s * 0.047 + Math.sin(d) * 0.05], 0.004, 0.002, 5));
+  }
+  groupe.add(modele(pattes, MAT_UNI));
+  // Les ailes : repliées le long du corps (elles s'ouvrent quand il s'ébroue).
+  const ailes: THREE.Group[] = [];
+  for (const s of [-1, 1]) {
+    const aile = new THREE.Group();
+    aile.position.set(-0.005, 0.29, s * 0.088);
+    aile.add(modele([ovale(NOIR, -0.02, -0.105, s * 0.008, 0.062, 0.125, 0.016, 0, 0, 0.3), ovale(0x2c3038, -0.045, -0.17, s * 0.01, 0.035, 0.07, 0.012, 0, 0, 0.5)], MAT_GRAIN, 10));
+    groupe.add(aile);
+    ailes.push(aile);
+  }
+  // La tête : la calotte noire, les joues blanches, le collier, l'œil cerclé de rouge sous son petit triangle gris.
+  const tete = new THREE.Group();
+  tete.position.set(0.02, 0.36, 0);
+  const crane: THREE.BufferGeometry[] = [ovale(NOIR, -0.004, 0.02, 0, 0.07, 0.066, 0.064)];
+  for (const s of [-1, 1]) crane.push(ovale(BLANC, 0.022, 0.006, s * 0.034, 0.052, 0.05, 0.04));
+  tete.add(modele(crane, MAT_GRAIN, 10));
+  const face: THREE.BufferGeometry[] = [];
+  // Le bec : haut et mince comme une lame, bleu ardoise à la base, puis rayé de jaune et d'orange jusqu'à la pointe.
+  const lame = (couleur: number, x0: number, x1: number, h0: number, h1: number) => {
+    const geo = new THREE.CylinderGeometry(h1, h0, x1 - x0, 14, 1);
+    return piece(geo, couleur, (x0 + x1) / 2, -0.006 - (x0 + x1) * 0.12, 0, 0, 0, -Math.PI / 2 - 0.12, 1, 1, 0.3);
+  };
+  face.push(lame(0x4a5a78, 0.062, 0.088, 0.05, 0.047), lame(0xf2c14e, 0.088, 0.096, 0.047, 0.045), lame(0xe8501e, 0.096, 0.122, 0.045, 0.034), lame(0xf2c14e, 0.122, 0.128, 0.034, 0.031), lame(0xe8501e, 0.128, 0.162, 0.031, 0.006));
+  for (const s of [-1, 1]) {
+    // La rosette jaune au coin du bec, l'œil, son cercle rouge et le triangle de corne au-dessus.
+    face.push(piece(BOULE_FINE, 0xf2c14e, 0.062, -0.03, s * 0.017, 0, 0, 0, 0.01, 0.012, 0.008));
+    face.push(piece(BOULE_FINE, 0x0a0a0a, 0.043, 0.018, s * 0.055, 0, 0, 0, 0.0095));
+    face.push(piece(new THREE.TorusGeometry(0.011, 0.0028, 6, 16), 0xd62828, 0.043, 0.018, s * 0.057, 0, s * 0.35, 0));
+    face.push(piece(new THREE.ConeGeometry(0.008, 0.016, 3), 0x4a5a78, 0.043, 0.034, s * 0.057));
+  }
+  tete.add(modele(face, MAT_LISSE));
+  groupe.add(tete);
+  return { groupe, tete, ailes };
+}
+
+// ----- L'iguane marin -----
+
+interface Iguane {
+  groupe: THREE.Group;
+  corps: THREE.Group;
+  queue: THREE.Group[];
+  phase: number;
+  /** 0 : caché (la nuit) ; 1 : au soleil sur sa pierre. */
+  sorti: number;
+  ilot: Ilot;
+}
+
+/** Un iguane marin d'un bon mètre et demi, la tête vers +x : noir de lave, une crête d'épines, le crâne blanchi de sel. */
+function creerIguane(): Pick<Iguane, 'groupe' | 'corps' | 'queue'> {
+  const groupe = new THREE.Group();
+  const corps = new THREE.Group();
+  groupe.add(corps);
+  const LAVE = 0x4a4d48;
+  const VENTRE = 0x8a8674;
+  const SEL = 0xd8d2bd;
+  // Le corps : le museau court et carré, la grosse tête, le cou plissé, le ventre lourd qui s'étale sur la pierre.
+  const tronc = teinter(
+    fuseau(
+      [
+        [0.47, 0.03, 0.025, 0.1],
+        [0.455, 0.048, 0.04, 0.1],
+        [0.42, 0.058, 0.05, 0.105],
+        [0.375, 0.064, 0.054, 0.108],
+        [0.33, 0.058, 0.05, 0.1],
+        [0.29, 0.055, 0.052, 0.095],
+        [0.22, 0.085, 0.066, 0.09],
+        [0.1, 0.115, 0.078, 0.092],
+        [-0.03, 0.125, 0.08, 0.09],
+        [-0.15, 0.105, 0.07, 0.085],
+        [-0.25, 0.075, 0.058, 0.078],
+        [-0.31, 0.055, 0.05, 0.072],
+      ],
+      48,
+      20,
+      0.7,
+    ),
+    LAVE,
+  );
+  eclaircirVentre(tronc, 0.075, 0.06, VENTRE);
+  const pieces: THREE.BufferGeometry[] = [tronc];
+  // La crête : une rangée d'épines, hautes sur la nuque, plus basses jusqu'à la queue.
+  for (let k = 0; k < 22; k++) {
+    const x = 0.31 - k * 0.028;
+    const haut = (k < 6 ? 0.055 : 0.04) * (1 - k / 40);
+    const dos = k < 3 ? 0.15 : 0.165 - Math.abs(k - 11) * 0.0022;
+    pieces.push(piece(new THREE.ConeGeometry(0.012, haut, 6), SEL, x, dos + haut * 0.4, 0, 0, 0, -0.25));
+  }
+  // Le crâne : des bosses coniques, blanchies par le sel qu'il éternue.
+  for (let k = 0; k < 14; k++) {
+    const a = (k * 2.4) % (Math.PI * 2);
+    const d = 0.012 + (k % 4) * 0.011;
+    pieces.push(piece(new THREE.ConeGeometry(0.012, 0.02, 6), SEL, 0.385 + Math.cos(a) * d * 1.5, 0.158, Math.sin(a) * d));
+  }
+  for (const s of [-1, 1]) pieces.push(ovale(LAVE, 0.36, 0.085, s * 0.055, 0.045, 0.03, 0.02), piece(BOULE_FINE, 0x1a1a1a, 0.46, 0.115, s * 0.022, 0, 0, 0, 0.005));
+  corps.add(modele(pieces, MAT_GRAIN, 8));
+  const yeux: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) yeux.push(piece(BOULE_FINE, 0x1a0f08, 0.405, 0.125, s * 0.056, 0, 0, 0, 0.012), piece(new THREE.TorusGeometry(0.0125, 0.004, 6, 14), 0x6b6a5c, 0.405, 0.125, s * 0.058, 0, s * 0.2, 0));
+  corps.add(modele(yeux, MAT_LISSE));
+  // Les pattes : trapues, écartées, de longs doigts griffus agrippés à la roche.
+  const pattes: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) {
+    for (const x of [0.2, -0.2]) {
+      const avant = x > 0;
+      const epaule: [number, number, number] = [x, 0.075, s * 0.085];
+      const genou: [number, number, number] = [x + (avant ? -0.035 : 0.055), 0.095, s * 0.185];
+      const pied: [number, number, number] = [x + (avant ? 0.045 : -0.02), 0.012, s * 0.25];
+      pattes.push(segment(LAVE, epaule, genou, 0.034, 0.026, 10), piece(BOULE_FINE, LAVE, genou[0], genou[1], genou[2], 0, 0, 0, 0.027), segment(LAVE, genou, pied, 0.025, 0.017, 10), ovale(LAVE, pied[0], pied[1], pied[2], 0.03, 0.012, 0.027));
+      for (let d = 0; d < 5; d++) {
+        const angle = (avant ? -0.3 : -0.8) + (d / 4) * 1.9;
+        const longueur = 0.075 * (1 - 0.2 * Math.abs(d - 2.5) / 2);
+        const bout: [number, number, number] = [pied[0] + Math.sin(angle) * longueur, 0.005, pied[2] + s * Math.cos(angle) * longueur];
+        pattes.push(segment(LAVE, pied, bout, 0.008, 0.004, 6), piece(new THREE.ConeGeometry(0.004, 0.018, 5), 0x1a1a1a, bout[0] + Math.sin(angle) * 0.007, 0.004, bout[2] + s * Math.cos(angle) * 0.007, Math.PI / 2, 0, -s * angle));
+      }
+    }
+  }
+  corps.add(modele(pattes, MAT_GRAIN, 8));
+  // La queue : aplatie comme une rame (c'est avec elle qu'il nage), en huit tronçons, la crête qui s'efface.
+  const queue: THREE.Group[] = [];
+  let parent: THREE.Object3D = corps;
+  const TRONCONS = 8;
+  const PAS = 0.115;
+  const haut = (k: number) => 0.05 * Math.pow(1 - k / (TRONCONS + 0.3), 1.1) + 0.004;
+  for (let k = 0; k < TRONCONS; k++) {
+    const t = new THREE.Group();
+    t.position.set(k === 0 ? -0.29 : -PAS, k === 0 ? 0.07 : 0, 0);
+    const h0 = haut(k);
+    const h1 = haut(k + 1);
+    const geo = teinter(fuseau([[0.012, h0 * 0.62, h0, 0], [-PAS * 0.5, ((h0 + h1) / 2) * 0.6, (h0 + h1) / 2, 0], [-PAS - 0.008, k === TRONCONS - 1 ? 0.001 : h1 * 0.6, k === TRONCONS - 1 ? 0.001 : h1, 0]], 6, 12, 0.85), LAVE);
+    const morceaux: THREE.BufferGeometry[] = [eclaircirVentre(geo, -h0 * 0.3, h0, VENTRE)];
+    if (k < 5) for (let e = 0; e < 4; e++) morceaux.push(piece(new THREE.ConeGeometry(0.008, 0.022 * (1 - k / 7), 5), SEL, -e * (PAS / 4) - 0.01, h0 * (1 - (e / 4) * (1 - h1 / h0)) + 0.006, 0, 0, 0, -0.25));
+    t.add(modele(morceaux, MAT_GRAIN, 8));
+    parent.add(t);
+    parent = t;
+    queue.push(t);
+  }
+  groupe.visible = false;
+  return { groupe, corps, queue };
+}
+
+// ----- Le crabe de cocotier -----
+
+interface CrabeCocotier {
+  groupe: THREE.Group;
+  pattes: { pivot: THREE.Group; cote: number; rang: number }[];
+  pinces: THREE.Group[];
+  tronc: Tronc;
+  ilot: Ilot;
+  /** Où il est sur le tronc (0 : au pied, 1 : sous la couronne), de quel côté, et s'il monte (1) ou descend (-1). */
+  s: number;
+  phi: number;
+  sens: number;
+  pause: number;
+  phase: number;
+  /** 0 : terré le jour ; 1 : sorti. */
+  sorti: number;
+}
+
+/** Un crabe de cocotier, large comme un plateau, la tête vers +x : carapace bleu nuit, pattes orangées, deux grosses pinces. */
+function creerCrabeCocotier(): Pick<CrabeCocotier, 'groupe' | 'pattes' | 'pinces'> {
+  const groupe = new THREE.Group();
+  const BLEU = 0x33427a;
+  const BLEU_CLAIR = 0x5a6fb0;
+  const ROUILLE = 0xb8562a;
+  const SOMBRE = 0x1d2444;
+  // Le corps : le céphalothorax bombé en avant, et derrière le gros abdomen replié, annelé.
+  const corps: THREE.BufferGeometry[] = [ovale(BLEU, 0.06, 0.085, 0, 0.14, 0.07, 0.125), ovale(BLEU_CLAIR, 0.1, 0.105, 0, 0.085, 0.045, 0.085), ovale(ROUILLE, -0.11, 0.09, 0, 0.115, 0.08, 0.13)];
+  for (let k = 0; k < 4; k++) corps.push(piece(new THREE.TorusGeometry(0.105 - k * 0.012, 0.008, 6, 22), SOMBRE, -0.07 - k * 0.04, 0.09, 0, 0, Math.PI / 2, 0, 1.2, 0.74, 1));
+  for (const s of [-1, 1]) corps.push(ovale(BLEU, 0.03, 0.07, s * 0.105, 0.11, 0.045, 0.04));
+  groupe.add(modele(corps, MAT_GRAIN, 9));
+  // Les yeux rouges au bout de leur tige, et les antennes.
+  const tete: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) {
+    tete.push(segment(ROUILLE, [0.17, 0.1, s * 0.035], [0.215, 0.14, s * 0.045], 0.009, 0.007, 6), piece(BOULE_FINE, 0x7a0f12, 0.22, 0.146, s * 0.046, 0, 0, 0, 0.014));
+    tete.push(segment(ROUILLE, [0.19, 0.095, s * 0.02], [0.3, 0.12, s * 0.07], 0.004, 0.0015, 5), segment(ROUILLE, [0.19, 0.09, s * 0.012], [0.26, 0.075, s * 0.03], 0.004, 0.002, 5));
+  }
+  groupe.add(modele(tete, MAT_LISSE));
+  // Les deux pinces : un bras coudé, la main renflée, le doigt fixe et le doigt mobile (la gauche est la plus grosse).
+  const pinces: THREE.Group[] = [];
+  for (const s of [-1, 1]) {
+    const pince = new THREE.Group();
+    pince.position.set(0.14, 0.075, s * 0.09);
+    const g = s < 0 ? 1.2 : 0.95;
+    pince.add(
+      modele(
+        [
+          segment(BLEU, [0, 0, 0], [0.07 * g, 0.03, s * 0.09 * g], 0.03 * g, 0.027 * g, 10),
+          piece(BOULE_FINE, BLEU, 0.07 * g, 0.03, s * 0.09 * g, 0, 0, 0, 0.03 * g),
+          segment(BLEU_CLAIR, [0.07 * g, 0.03, s * 0.09 * g], [0.19 * g, 0.0, s * 0.07 * g], 0.03 * g, 0.045 * g, 12),
+          ovale(BLEU_CLAIR, 0.2 * g, 0.0, s * 0.068 * g, 0.055 * g, 0.045 * g, 0.036 * g),
+          piece(new THREE.ConeGeometry(0.024 * g, 0.12 * g, 10), ROUILLE, 0.29 * g, -0.018, s * 0.06 * g, 0, 0, -Math.PI / 2 - 0.12),
+          piece(new THREE.ConeGeometry(0.02 * g, 0.11 * g, 10), ROUILLE, 0.285 * g, 0.026, s * 0.06 * g, 0, 0, -Math.PI / 2 + 0.22),
+        ],
+        MAT_GRAIN,
+        9,
+      ),
+    );
+    groupe.add(pince);
+    pinces.push(pince);
+  }
+  // Six pattes de marche, trois de chaque côté : la cuisse qui monte, le genou haut, la jambe qui redescend en pointe.
+  const pattes: CrabeCocotier['pattes'] = [];
+  for (const s of [-1, 1]) {
+    for (let rang = 0; rang < 3; rang++) {
+      const pivot = new THREE.Group();
+      pivot.position.set(0.09 - rang * 0.075, 0.075, s * 0.1);
+      const vers = 0.35 - rang * 0.45;
+      const dx = Math.sin(vers);
+      const dz = Math.cos(vers);
+      const portee = 0.2 + (rang === 1 ? 0.03 : 0);
+      const genou: [number, number, number] = [dx * portee * 0.45, 0.085, s * dz * portee * 0.45];
+      const cheville: [number, number, number] = [dx * portee * 0.85, 0.02, s * dz * portee * 0.85];
+      const bout: [number, number, number] = [dx * portee * 1.05, -0.075, s * dz * portee * 1.05];
+      pivot.add(
+        modele(
+          [
+            segment(BLEU, [0, 0, 0], genou, 0.022, 0.018, 8),
+            piece(BOULE_FINE, ROUILLE, genou[0], genou[1], genou[2], 0, 0, 0, 0.02),
+            segment(ROUILLE, genou, cheville, 0.018, 0.013, 8),
+            piece(BOULE_FINE, ROUILLE, cheville[0], cheville[1], cheville[2], 0, 0, 0, 0.014),
+            segment(SOMBRE, cheville, bout, 0.012, 0.003, 7),
+          ],
+          MAT_GRAIN,
+          9,
+        ),
+      );
+      groupe.add(pivot);
+      pattes.push({ pivot, cote: s, rang });
+    }
+  }
+  groupe.visible = false;
+  return { groupe, pattes, pinces };
+}
+
+// ----- Le petit singe -----
+
+/** Un petit singe agrippé à un tronc : la tête vers +x (le haut du tronc), le dos vers +y, le tronc sous son ventre. */
+function creerSinge(rayonTronc: number): { groupe: THREE.Group; tete: THREE.Group; queue: THREE.Group[] } {
+  const groupe = new THREE.Group();
+  const POIL = 0x6e4a2c;
+  const POIL_SOMBRE = 0x3a2616;
+  const CREME = 0xead6b4;
+  const PEAU = 0xd9a98a;
+  const R = rayonTronc;
+  // Le corps, collé au tronc : le dos rond, le poitrail clair, le bassin.
+  groupe.add(modele([ovale(POIL, 0, 0.105, 0, 0.17, 0.095, 0.105), ovale(CREME, 0.09, 0.07, 0, 0.09, 0.06, 0.08), ovale(POIL, -0.13, 0.095, 0, 0.09, 0.085, 0.1)], MAT_GRAIN, 14));
+  // Les bras et les jambes, qui enlacent le tronc : les mains et les pieds le serrent de chaque côté.
+  const membres: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) {
+    const coude: [number, number, number] = [0.2, 0.06, s * (R + 0.075)];
+    const main: [number, number, number] = [0.25, -R * 0.55, s * (R * 0.88 + 0.02)];
+    const genou: [number, number, number] = [-0.03, 0.085, s * (R + 0.09)];
+    const piedS: [number, number, number] = [-0.18, -R * 0.5, s * (R * 0.9 + 0.02)];
+    membres.push(segment(POIL, [0.12, 0.1, s * 0.085], coude, 0.036, 0.028, 10), piece(BOULE_FINE, POIL, coude[0], coude[1], coude[2], 0, 0, 0, 0.03), segment(POIL, coude, main, 0.028, 0.022, 10), ovale(PEAU, main[0], main[1], main[2], 0.035, 0.022, 0.02));
+    membres.push(segment(POIL, [-0.13, 0.09, s * 0.075], genou, 0.045, 0.034, 10), piece(BOULE_FINE, POIL, genou[0], genou[1], genou[2], 0, 0, 0, 0.036), segment(POIL, genou, piedS, 0.033, 0.024, 10), ovale(PEAU, piedS[0], piedS[1], piedS[2], 0.045, 0.022, 0.022));
+    for (let d = 0; d < 4; d++) {
+      membres.push(segment(PEAU, main, [main[0] - 0.02 + d * 0.016, main[1] - 0.035, main[2] - s * 0.012], 0.007, 0.005, 5));
+      membres.push(segment(PEAU, piedS, [piedS[0] - 0.02 + d * 0.018, piedS[1] - 0.04, piedS[2] - s * 0.012], 0.008, 0.005, 5));
+    }
+  }
+  groupe.add(modele(membres, MAT_GRAIN, 14));
+  // La tête, tournée par-dessus l'épaule : la calotte sombre, la face claire en cœur, le museau, les oreilles rondes.
+  const tete = new THREE.Group();
+  tete.position.set(0.22, 0.16, 0);
+  const crane: THREE.BufferGeometry[] = [ovale(POIL, 0, 0.02, 0, 0.085, 0.085, 0.09), ovale(POIL_SOMBRE, -0.012, 0.045, 0, 0.078, 0.07, 0.085), ovale(CREME, 0.018, 0.062, 0, 0.062, 0.05, 0.068), ovale(PEAU, 0.0, 0.098, 0, 0.04, 0.03, 0.045)];
+  for (const s of [-1, 1]) crane.push(ovale(PEAU, 0.012, 0.035, s * 0.09, 0.03, 0.012, 0.03, s * 0.5, 0, 0), ovale(CREME, 0.032, 0.085, s * 0.03, 0.022, 0.014, 0.022));
+  tete.add(modele(crane, MAT_GRAIN, 14));
+  const face: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) {
+    face.push(piece(BOULE_FINE, 0x1a0f08, 0.036, 0.097, s * 0.03, 0, 0, 0, 0.012), piece(BOULE_FINE, 0xffffff, 0.04, 0.106, s * 0.027, 0, 0, 0, 0.003));
+    face.push(piece(BOULE_FINE, 0x2a1a10, -0.006, 0.126, s * 0.008, 0, 0, 0, 0.004));
+  }
+  face.push(ovale(0x5a2f22, -0.022, 0.118, 0, 0.004, 0.006, 0.022));
+  tete.add(modele(face, MAT_LISSE));
+  groupe.add(tete);
+  // La queue : longue, qui pend et s'enroule au bout.
+  const queue: THREE.Group[] = [];
+  let parent: THREE.Object3D = groupe;
+  for (let k = 0; k < 9; k++) {
+    const t = new THREE.Group();
+    t.position.set(k === 0 ? -0.2 : -0.07, k === 0 ? 0.12 : 0, 0);
+    const r0 = 0.024 * (1 - k / 11);
+    const r1 = 0.024 * (1 - (k + 1) / 11);
+    t.add(modele([segment(k > 6 ? POIL_SOMBRE : POIL, [0.005, 0, 0], [-0.075, 0, 0], r0, r1, 10), piece(BOULE_FINE, POIL, 0, 0, 0, 0, 0, 0, r0)], MAT_GRAIN, 14));
+    parent.add(t);
+    parent = t;
+    queue.push(t);
+  }
+  groupe.visible = false;
+  return { groupe, tete, queue };
+}
+
+/** Jusqu'où l'on s'occupe des animaux d'une île lointaine (au-delà, ils sont cachés et ne bougent pas). */
+const PORTEE_LOINTAINS = 260;
+
+class Lointains {
+  macareux: Macareux[] = [];
+  iguanes: Iguane[] = [];
+  crabes: CrabeCocotier[] = [];
+  singe: { groupe: THREE.Group; tete: THREE.Group; queue: THREE.Group[]; tronc: Tronc; ilot: Ilot; s: number; phi: number; vise: number; cache: number; guette: number; phase: number } | null = null;
+  private bandes: { ilot: Ilot; oiseaux: Macareux[] }[] = [];
+  private temps = 0;
+
+  constructor(scene: THREE.Scene, decor: DecorLointain) {
+    const h = generateurPoils();
+    const rocheux = ILOTS.filter((i) => i.lointain && i.rocheux);
+    const sableux = ILOTS.filter((i) => i.lointain && !i.rocheux);
+    /** Cherche des places sur les rochers de la couronne d'un îlot (pas le piton du milieu), assez plates pour s'y tenir. */
+    const places = (ilot: Ilot, combien: number, pente: number, bas: number, haut: number, ecart = 0.75) => {
+      const roches = decor.rochersLointains.filter((r) => r.ilot === ilot).slice(1);
+      const trouvees: { point: THREE.Vector3; normale: THREE.Vector3 }[] = [];
+      for (let essai = 0; essai < 400 && trouvees.length < combien && roches.length; essai++) {
+        const r = roches[Math.floor(h() * roches.length)].roche;
+        // (Plutôt du côté du large : c'est de là qu'on les voit, depuis le bateau.)
+        const dehors = Math.atan2(r.position.x - ilot.x, r.position.z - ilot.z) + (h() - 0.5) * 1.6;
+        const d = h() * 0.42 * Math.min(r.scale.x, r.scale.z);
+        const p = surLaRoche(r, r.position.x + Math.sin(dehors) * d, r.position.z + Math.cos(dehors) * d);
+        if (!p || p.normale.y < pente || p.point.y < bas || p.point.y > haut) continue;
+        if (trouvees.some((t) => t.point.distanceTo(p.point) < ecart)) continue;
+        trouvees.push(p);
+      }
+      return trouvees;
+    };
+    // Les macareux : une bande de six sur trois des îlots rocheux, sur les corniches.
+    for (const ilot of [rocheux[0], rocheux[2], rocheux[4]]) {
+      if (!ilot) continue;
+      const oiseaux: Macareux[] = [];
+      for (const place of places(ilot, 6, 0.72, 1.2, 14)) {
+        const m = creerMacareux();
+        m.groupe.scale.setScalar(1.45);
+        m.groupe.position.copy(place.point);
+        const cap = Math.atan2(place.point.x - ilot.x, place.point.z - ilot.z) + (h() - 0.5) * 1.8;
+        m.groupe.visible = false;
+        scene.add(m.groupe);
+        const oiseau: Macareux = { ...m, cap, phase: h() * 6, chrono: h() * 4, regard: 0, battement: 0 };
+        oiseaux.push(oiseau);
+        this.macareux.push(oiseau);
+      }
+      this.bandes.push({ ilot, oiseaux });
+    }
+    // Les iguanes marins : deux ou trois par îlot, sur trois îlots, à plat ventre sur la pierre chaude.
+    for (const ilot of [rocheux[1], rocheux[3], rocheux[0]]) {
+      if (!ilot) continue;
+      for (const place of places(ilot, 3, 0.6, 0.5, 7, 2.4)) {
+        const g = creerIguane();
+        // (À plat sur la pente de la pierre, la tête vers le large, un peu de travers.)
+        const cap = Math.atan2(place.point.x - ilot.x, place.point.z - ilot.z) + (h() - 0.5) * 2.4;
+        const devant = new THREE.Vector3(Math.sin(cap), 0, Math.cos(cap)).addScaledVector(place.normale, -Math.sin(cap) * place.normale.x - Math.cos(cap) * place.normale.z).normalize();
+        const cote = new THREE.Vector3().crossVectors(devant, place.normale);
+        g.groupe.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(devant, place.normale, cote));
+        g.groupe.position.copy(place.point);
+        scene.add(g.groupe);
+        this.iguanes.push({ ...g, phase: h() * 6, sorti: 0, ilot });
+      }
+    }
+    // Les crabes de cocotier : un par îlot de sable, sur un palmier (pas celui du singe).
+    const troncs = (ilot: Ilot) => decor.palmiersLointains.filter((p) => p.ilot === ilot).map((p) => axeDuTronc(p.tronc));
+    sableux.forEach((ilot, i) => {
+      const t = troncs(ilot);
+      if (!t.length) return;
+      if (i === 0) {
+        // Le singe : un seul, sur la première île de sable (la plus proche du ponton), dans le plus haut des palmiers.
+        const tronc = t.reduce((a, b) => (b.points[b.points.length - 1].y > a.points[a.points.length - 1].y ? b : a));
+        const s = creerSinge(rayonDuTronc(tronc, 0.72));
+        scene.add(s.groupe);
+        this.singe = { ...s, tronc, ilot, s: 0.72, phi: 0, vise: 0, cache: 0, guette: 0, phase: 0 };
+        if (t.length < 2) return;
+        t.splice(t.indexOf(tronc), 1);
+      }
+      const c = creerCrabeCocotier();
+      c.groupe.scale.setScalar(1.25);
+      scene.add(c.groupe);
+      this.crabes.push({ ...c, tronc: t[Math.floor(h() * t.length)], ilot, s: 0.12, phi: h() * 6.3, sens: 1, pause: 0, phase: h() * 6, sorti: 0 });
+    });
+  }
+
+  maj(dt: number, c: AutourDeLaFaune): void {
+    this.temps += dt;
+    const t = this.temps;
+    const pres = (ilot: Ilot) => Math.hypot(ilot.x - c.x, ilot.z - c.z) < PORTEE_LOINTAINS;
+
+    // ----- Les macareux -----
+    for (const bande of this.bandes) {
+      const la = pres(bande.ilot);
+      for (const m of bande.oiseaux) {
+        m.groupe.visible = la;
+        if (!la) continue;
+        m.phase += dt;
+        m.chrono -= dt;
+        if (m.chrono <= 0) {
+          // Il regarde ailleurs, se dandine d'un quart de tour, ou s'ébroue.
+          m.chrono = 1.5 + Math.random() * 4;
+          m.regard = (Math.random() - 0.5) * 2.2;
+          if (Math.random() < 0.3) m.cap += (Math.random() - 0.5) * 1.2;
+          if (Math.random() < 0.22) m.battement = 1;
+        }
+        m.battement = Math.max(0, m.battement - dt * 0.8);
+        let ecart = m.cap - Math.PI / 2 - m.groupe.rotation.y;
+        ecart = Math.atan2(Math.sin(ecart), Math.cos(ecart));
+        m.groupe.rotation.y += ecart * Math.min(1, dt * 3);
+        m.tete.rotation.y += (m.regard - m.tete.rotation.y) * Math.min(1, dt * 5);
+        m.tete.rotation.z = Math.sin(m.phase * 0.9) * 0.06;
+        const bat = m.battement > 0 ? Math.sin(m.phase * 26) * 0.5 + 0.7 : 0;
+        m.ailes.forEach((a, k) => (a.rotation.x = (k === 0 ? -1 : 1) * bat * Math.min(1, m.battement * 3)));
+      }
+    }
+
+    // ----- Les iguanes : au soleil le jour, cachés la nuit -----
+    const soleil = lisse(7, 8, c.heure) * (1 - lisse(18.5, 19.5, c.heure));
+    for (const g of this.iguanes) {
+      g.sorti += (soleil - g.sorti) * Math.min(1, dt * 0.8);
+      g.groupe.visible = g.sorti > 0.03 && pres(g.ilot);
+      if (!g.groupe.visible) continue;
+      g.phase += dt;
+      g.groupe.scale.setScalar(Math.max(0.01, g.sorti));
+      // De temps en temps, il hoche la tête par à-coups (c'est sa façon de dire « ma pierre ») ; sa queue traîne et ondule.
+      const hoche = Math.max(0, Math.sin(g.phase * 0.35)) > 0.93 ? Math.sin(g.phase * 9) * 0.05 : 0;
+      g.corps.rotation.z = 0.04 + hoche + Math.sin(g.phase * 0.8) * 0.008;
+      g.queue.forEach((q, k) => (q.rotation.y = Math.sin(g.phase * 0.4 - k * 0.5) * 0.07 + (k < 3 ? 0.1 : 0.16)));
+    }
+
+    // ----- Les crabes de cocotier : dès la fin de l'après-midi et toute la nuit, ils montent aux palmiers -----
+    const soir = Math.max(lisse(16.5, 17.5, c.heure), 1 - lisse(6, 7, c.heure));
+    for (const k of this.crabes) {
+      k.sorti += (soir - k.sorti) * Math.min(1, dt * 0.6);
+      k.groupe.visible = k.sorti > 0.03 && pres(k.ilot);
+      if (!k.groupe.visible) {
+        if (k.sorti <= 0.03) {
+          k.s = 0.1;
+          k.sens = 1;
+        }
+        continue;
+      }
+      let vitesse = 0;
+      if (k.pause > 0) k.pause -= dt;
+      else {
+        // (Il grimpe lentement, pas après pas ; arrivé sous les noix ou au pied, il s'arrête un moment.)
+        vitesse = 0.045;
+        k.s += k.sens * vitesse * dt;
+        if (k.s > 0.82 || k.s < 0.1) {
+          k.s = Math.min(0.82, Math.max(0.1, k.s));
+          k.sens = -k.sens;
+          k.pause = 4 + Math.random() * 7;
+        } else if (Math.random() < dt * 0.12) k.pause = 1 + Math.random() * 3;
+      }
+      k.phase += dt * (vitesse > 0 ? 7 : 0.6);
+      poserSurTronc(k.groupe, k.tronc, k.s, k.phi, 0.02);
+      // (Tête en bas pour redescendre.)
+      if (k.sens < 0) k.groupe.rotateY(Math.PI);
+      k.groupe.scale.setScalar(1.25 * Math.max(0.01, k.sorti));
+      const marche = vitesse > 0 ? 1 : 0.08;
+      for (const p of k.pattes) {
+        const pas = k.phase + p.rang * 2.1 + (p.cote > 0 ? 0 : Math.PI);
+        p.pivot.rotation.y = Math.sin(pas) * 0.28 * marche;
+        p.pivot.rotation.x = p.cote * Math.max(0, Math.cos(pas)) * 0.2 * marche;
+      }
+      k.pinces.forEach((p, i) => (p.rotation.y = (i === 0 ? -1 : 1) * (0.15 + Math.sin(k.phase * 0.5 + i) * 0.1)));
+    }
+
+    // ----- Le singe -----
+    const s = this.singe;
+    if (s) {
+      s.groupe.visible = pres(s.ilot);
+      if (s.groupe.visible) {
+        s.phase += dt;
+        const ou = s.groupe.position;
+        // Est-il dans le viseur ? (L'objectif pointe à quelques degrés de lui.)
+        let vu = false;
+        if (c.viseur) {
+          const dx = ou.x - c.viseur.x;
+          const dy = ou.y - c.viseur.y;
+          const dz = ou.z - c.viseur.z;
+          const d = Math.hypot(dx, dy, dz) || 1;
+          vu = d < 90 && (dx * c.viseur.dx + dy * c.viseur.dy + dz * c.viseur.dz) / d > 0.994;
+        }
+        // Visé une demi-seconde, il file derrière le tronc ; il y reste tant qu'on le vise, puis risque un œil, et revient.
+        s.vise = vu ? s.vise + dt : 0;
+        if (s.vise > 0.55) {
+          s.cache = 2.4 + Math.random() * 1.6;
+          s.guette = 1.8;
+        }
+        const regard = c.viseur ?? { x: c.x, z: c.z };
+        const face = coteDuTronc(s.tronc, s.s, regard.x, regard.z);
+        let cible = face + 0.5;
+        let vif = 2.2;
+        if (s.cache > 0) {
+          if (!vu) s.cache -= dt;
+          cible = face + Math.PI;
+          vif = 9;
+        } else if (s.guette > 0) {
+          s.guette -= dt;
+          cible = face + Math.PI * 0.62;
+          vif = 5;
+        }
+        let ecart = cible - s.phi;
+        ecart = Math.atan2(Math.sin(ecart), Math.cos(ecart));
+        s.phi += ecart * Math.min(1, dt * vif);
+        // (Il monte et descend un peu, au gré de son humeur.)
+        s.s = 0.7 + Math.sin(s.phase * 0.13) * 0.08;
+        poserSurTronc(s.groupe, s.tronc, s.s, s.phi, 0.0);
+        s.groupe.scale.setScalar(1.2);
+        // La tête se tourne vers celui qui le regarde ; la queue se balance.
+        let tour = face - s.phi;
+        tour = Math.atan2(Math.sin(tour), Math.cos(tour));
+        s.tete.rotation.x += (Math.max(-1.3, Math.min(1.3, tour)) - s.tete.rotation.x) * Math.min(1, dt * 6);
+        s.tete.rotation.z = Math.sin(s.phase * 1.1) * 0.08;
+        s.queue.forEach((q, k) => q.rotation.set(0, Math.sin(s.phase * 1.4 - k * 0.6) * 0.1, k < 3 ? -0.28 : k < 6 ? 0.1 : 0.75 + Math.sin(s.phase * 0.9) * 0.15));
+      }
+    }
+    void t;
+  }
+
+  sujets(sortie: SujetPhoto[]): void {
+    for (const m of this.macareux) if (m.groupe.visible) sortie.push({ animal: 'macareux', objet: m.groupe });
+    for (const g of this.iguanes) if (g.groupe.visible && g.sorti > 0.8) sortie.push({ animal: 'iguane', objet: g.groupe });
+    for (const k of this.crabes) if (k.groupe.visible && k.sorti > 0.8) sortie.push({ animal: 'crabe-cocotier', objet: k.groupe });
+    if (this.singe?.groupe.visible) sortie.push({ animal: 'singe', objet: this.singe.groupe });
+  }
+}
+
 export class Faune {
   private tortues: Tortues;
   private bernards: Bernards;
@@ -2350,8 +3232,9 @@ export class Faune {
   readonly dauphins: Dauphins;
   readonly meduses: Meduses;
   readonly perroquet: Perroquet;
+  readonly lointains: Lointains;
 
-  constructor(scene: THREE.Scene, decor: { perchoirs: THREE.Vector3[]; rochersPerches: THREE.Object3D[]; buissons: THREE.Vector3[]; cocotiers: THREE.Vector3[] }, bancs: Bancs) {
+  constructor(scene: THREE.Scene, decor: { perchoirs: THREE.Vector3[]; rochersPerches: THREE.Object3D[]; buissons: THREE.Vector3[]; cocotiers: THREE.Vector3[] } & DecorLointain, bancs: Bancs) {
     this.tortues = new Tortues(scene);
     this.bernards = new Bernards(scene);
     this.lezards = new Lezards(scene, decor.perchoirs, decor.rochersPerches);
@@ -2363,6 +3246,7 @@ export class Faune {
     this.dauphins = new Dauphins(scene);
     this.meduses = new Meduses(scene);
     this.perroquet = new Perroquet(scene, decor.cocotiers);
+    this.lointains = new Lointains(scene, decor);
   }
 
   maj(dt: number, autour: AutourDeLaFaune): void {
@@ -2377,6 +3261,7 @@ export class Faune {
     this.dauphins.maj(dt, autour);
     this.meduses.maj(dt, autour);
     this.perroquet.maj(dt, autour);
+    this.lointains.maj(dt, autour);
   }
 
   /** Les animaux qu'on peut photographier en ce moment (ceux qui sont cachés sont écartés au moment de cadrer). */
@@ -2393,5 +3278,6 @@ export class Faune {
     // (Un dauphin ne se photographie que hors de l'eau, en plein saut ; une méduse, quand elle est montée sous la surface.)
     for (const d of this.dauphins.liste) if (d.groupe.position.y > 0.2) sortie.push({ animal: 'dauphin', objet: d.groupe });
     if (this.meduses.montee > 0.7) for (const m of this.meduses.liste) sortie.push({ animal: 'meduse', objet: m.groupe });
+    this.lointains.sujets(sortie);
   }
 }

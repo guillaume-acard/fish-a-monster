@@ -132,6 +132,28 @@ export interface VueCarte {
   bouteille?: { x: number; z: number; rayon: number } | null;
   /** Le trésor d'après la carte : une zone où chercher (`rayon` en mètres), ou la croix elle-même (rayon 0). */
   tresor?: { x: number; z: number; rayon: number } | null;
+  /** Les repaires des légendes de l'île dont on connaît les trois secrets (et qu'on n'a pas encore prises). */
+  legendes?: { x: number; z: number; rayon: number }[];
+}
+
+/** Le repaire d'une légende sur une carte : un rond violet en pointillés, qui bat doucement, avec une couronne. */
+export function dessinerLegende(c: CanvasRenderingContext2D, x: number, y: number, rayon: number, temps: number, taille = 6): void {
+  const battement = 0.5 + 0.5 * Math.sin(temps * 2.2);
+  c.save();
+  c.fillStyle = `rgba(168,85,247,${0.14 + 0.1 * battement})`;
+  c.strokeStyle = 'rgba(233,213,255,0.95)';
+  c.lineWidth = 1.5;
+  c.setLineDash([5, 3]);
+  c.beginPath();
+  c.arc(x, y, Math.max(rayon, taille * 1.5), 0, Math.PI * 2);
+  c.fill();
+  c.stroke();
+  c.setLineDash([]);
+  c.font = `${Math.round(taille * 2.2)}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText('👑', x, y);
+  c.restore();
 }
 
 /**
@@ -448,6 +470,7 @@ export class Carte {
     for (const b of vue.bateaux) dessinerBateau(c, X(b.x), Y(b.z), 13);
     for (const a of vue.autres ?? []) dessinerPecheur(c, X(a.x), Y(a.z), 3.5, a.couleur);
     // La chasse au trésor : la zone (ou la croix) de la carte, et la bouteille qui attend sur la plage.
+    for (const l of vue.legendes ?? []) dessinerLegende(c, X(l.x), Y(l.z), l.rayon * echelle, this.temps, 5);
     if (vue.tresor) dessinerTresor(c, X(vue.tresor.x), Y(vue.tresor.z), vue.tresor.rayon * echelle, 4.5);
     if (vue.bouteille) dessinerBouteille(c, X(vue.bouteille.x), Y(vue.bouteille.z), vue.bouteille.rayon * echelle, this.temps, 5);
 

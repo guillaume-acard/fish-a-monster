@@ -560,6 +560,22 @@ export function montrerEnPleineLumiere(modele: THREE.Object3D): void {
   });
 }
 
+/**
+ * Un poisson naturalisé : il ne nage plus. Ce modèle-là reçoit des copies de ses matériaux dont le corps ne bat
+ * plus au rythme de l'horloge (il reste figé dans sa pose). Les autres poissons de l'espèce ne changent pas.
+ */
+export function empailler(modele: THREE.Object3D): void {
+  const copies = new Map<THREE.Material, THREE.Material>();
+  const fige = { value: 0 };
+  modele.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const m = o.material as THREE.Material;
+    if (!m.userData.souple) return;
+    if (!copies.has(m)) copies.set(m, souple(m.clone(), { value: 0 }, fige, EN_PLEINE_LUMIERE));
+    o.material = copies.get(m)!;
+  });
+}
+
 /** Les textures sont longues à peindre : on garde les matériaux de chaque espèce en mémoire. */
 const materiaux = new Map<string, { corps: THREE.Material; nageoire: THREE.Material }>();
 
