@@ -2,8 +2,10 @@
 // Une onde part du joueur à intervalles réguliers ; quand elle passe sur un banc de poissons
 // à portée, il s'allume un instant sur la carte (plus le point est gros, plus il y a de poissons).
 import type { Rarete } from './fish';
+import { dessinerIcone } from './icones';
 import type { Banc, Bancs, Individu, Repere } from './shoals';
-import { BORD_MAX, BOUTIQUE, ILOTS, LARGE_MAX, LOBE2, LOBE3, MAISON, MONDE_MAX, PONT, PONTONS, RAYON_RIVAGE, RESTAURANT, contourIle, formeIle, rayonZone } from './world';
+import { GRANDE_ILE, VOLCAN, contourGrandeIle, contourVolcan } from './grandeile';
+import { BORD_MAX, BOUTIQUE, ILOTS, LARGE_MAX, LOBE2, LOBE3, MAISON, MONDE_MAX, PONT, PONTONS, RAYON_RIVAGE, RESTAURANT, contourIle, rayonIle, rayonZone } from './world';
 
 /** Le tour de l'île (ses deux lobes), calculé une fois : l'écume juste au large du rivage, puis le sable. */
 const CONTOUR_ECUME = contourIle(2);
@@ -152,7 +154,7 @@ export function dessinerLegende(c: CanvasRenderingContext2D, x: number, y: numbe
   c.font = `${Math.round(taille * 2.2)}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
   c.textAlign = 'center';
   c.textBaseline = 'middle';
-  c.fillText('👑', x, y);
+  dessinerIcone(c, '👑', x, y, taille * 2.6);
   c.restore();
 }
 
@@ -404,7 +406,7 @@ export class Carte {
       c.beginPath();
       for (let i = 0; i < 72; i++) {
         const a = (i / 72) * Math.PI * 2;
-        const r = rayon * formeIle(a);
+        const r = rayonIle(a, rayon);
         c.lineTo(X(Math.sin(a) * r), Y(Math.cos(a) * r));
       }
       c.closePath();
@@ -432,6 +434,16 @@ export class Carte {
     rond(LOBE3.x, LOBE3.z, LOBE3.rayon + 2, 'rgba(255,255,255,0.55)');
     rond(LOBE3.x, LOBE3.z, LOBE3.rayon, '#f0dfa4');
     rond(LOBE3.x, LOBE3.z, LOBE3.rayon - 27, '#5dae4a');
+    // La grande île du sud (quand on en est assez près pour la voir) : rivage, plaine, volcan et lac.
+    if (Math.abs(vue.z - GRANDE_ILE.z) < 700) {
+      polygone(contourGrandeIle(3, 72), 'rgba(255,255,255,0.55)');
+      polygone(contourGrandeIle(0, 72), '#f0dfa4');
+      polygone(contourGrandeIle(-14, 72), '#5dae4a');
+      polygone(contourVolcan(VOLCAN.marche, 48), '#8d8f94');
+      polygone(contourVolcan(VOLCAN.crete - 6, 48), '#6d7076');
+      polygone(contourVolcan(VOLCAN.berge, 48), '#5dae4a');
+      polygone(contourVolcan(VOLCAN.lac, 48), '#3fc4d6');
+    }
     // Les îlots du large : sable clair, ou rochers gris.
     for (const ilot of ILOTS) {
       rond(ilot.x, ilot.z, ilot.rayon + 2, 'rgba(255,255,255,0.55)');
@@ -489,7 +501,7 @@ export class Carte {
       this.echos.clear();
       this.rayonPrecedent = 0;
       for (const b of this.bancs.liste) {
-        if (Math.hypot(b.x - vue.x, b.z - vue.z) > vue.portee) continue;
+        if (Math.hypot(b.x - vue.x, b.z - vue.z) > vue.portee + 45) continue;
         const poissons = this.bancs.reperes(b).filter((p) => Math.hypot(p.x - vue.x, p.z - vue.z) <= vue.portee);
         if (poissons.length) this.echos.set(b, { eclat: 1, poissons });
       }

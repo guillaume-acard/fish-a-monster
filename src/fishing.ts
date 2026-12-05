@@ -5,7 +5,7 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import type { Sons } from './audio';
 import type { Gouttes } from './effects';
-import { ORDRE_RARETES, forceDe, goutMouvement, partDesProies, prixDe, tirerPoids, tirerPoisson, type Espece } from './fish';
+import { ORDRE_RARETES, forceDe, goutMouvement, partDesProies, prixDe, tirerPoids, tirerPoisson, zonePeuplee, type Espece } from './fish';
 import { assouplir, battreAiles, creerPoisson, longueurAffichee, montrerEnPleineLumiere, type Souplesse } from './fishmodel';
 import { touchesMarche, type Entrees } from './input';
 import { PERTE, VITESSES_RAMENE, attirance, creerLeurre, leurreChoisi, qualiteNage, retirerLeurre, type Leurre } from './lures';
@@ -16,11 +16,15 @@ import { horloge, rendreTrouble, troublerFil } from './shaders';
 import type { Options, Partie } from './save';
 import { REGLAGES_BANCS, type Bancs, type Individu } from './shoals';
 import type { EtatRamene, Interface } from './ui';
-import { capaciteSac, poidsPorte, sacDe } from './clothes';
+import { caleDe, rangerPrise, sacDe } from './clothes';
 import { avantagesBadges } from './badges';
 import { DECOUVERTES, activite, bonusMaitrise, niveauDe, niveauPour } from './connaissance';
 import { vignetteLeurre, vignettePoisson } from './vignettes';
-import { RAYON_RIVAGE, distanceIle, eloignement, hauteurTerrain, surPonton, versLeLarge, zoneDe, type Monde, type Remous } from './world';
+import { RAYON_RIVAGE, distanceIle, eloignement, hauteurTerrain as hauteurDuSol, niveauEau, surPonton, versLeLarge, zoneDe, type Monde, type Remous } from './world';
+
+/** La hauteur du fond comptée depuis la surface de l'eau à cet endroit (négative sous l'eau) : la mer, ou le lac du cratère. */
+const hauteurTerrain = (x: number, z: number) => hauteurDuSol(x, z) - niveauEau(x, z);
+const _oeil = new THREE.Vector3();
 
 /** Au-delà de ce poids (en kg), le poisson est trop lourd pour qu'une mouette l'emporte. */
 const POIDS_MAX_MOUETTE = 10;
@@ -204,6 +208,8 @@ export interface ContextePeche {
   legende?: (x: number, z: number, leurre: string) => Espece | null;
   /** La légende est sortie de l'eau : on le note, et on renvoie la prime versée. */
   surLegende?: (id: string, poids: number) => number;
+  /** Le bateau à bord duquel on pêche (son identifiant), ou null à pied : c'est lui qui porte la glacière. */
+  bateauId?: () => string | null;
   /**
    * La pieuvre géante de la haute mer : est-elle libre de venir disputer un poisson ? Elle l'attrape (`attaquer`,
    * là où il se débat, face au pêcheur), le suit, puis replonge (`lacher`) quand on le lui a repris ou qu'elle l'a mangé.
@@ -242,6 +248,18 @@ const lisse = (a: number, b: number, x: number) => {
 };
 
 export class Peche {
+  /** Tout ce que la pêche dessine sur l'eau et dedans : ce groupe est posé au niveau de l'eau (voir maj). */
+  private eaux = new THREE.Group();
+  private niveau = 0;
+  /** Ramène un point du monde dans le repère de l'eau. */
+  private versLEau(point: THREE.Vector3): THREE.Vector3 {
+    point.y -= this.niveau;
+    return point;
+  }
+  /** L'œil du pêcheur, dans le repère de l'eau. */
+  private oeil(): THREE.Vector3 {
+    return this.versLEau(_oeil.copy(this.ctx.camera.position));
+  }
   etat: Etat = 'inactif';
   lacet = 0;
   private tangage = 0;
@@ -281,6 +299,9 @@ export class Peche {
   private cheminMarche = 0;
   private cheminVu = 0;
   private balancement = 0;
+  /** En bateau : de combien la vue penche avec le pont (roulis et piqué, en radians ; très peu, pour ne pas fatiguer). */
+  private roulisPont = 0;
+  private piquePont = 0;
   /** Vitesse de rotation de la manivelle (radians par seconde), lissée pour tourner sans à-coups. */
   private vitesseManivelle = 0;
   private chronoEmbruns = 0;
@@ -412,6 +433,11 @@ export class Peche {
   private difficulte = 0;
   /** De combien le poisson dépasse la force de la canne (0 = la canne suffit, 1 = deux fois trop fort). */
   private exces = 0;
+  /**
+   * La masse de la bête, de 0 (moins de 10 kg) à 1 (une tonne et plus) : un gros poisson a plus de souffle, quelle
+   * que soit la canne. Il se fatigue moins vite, repart plus souvent, et se laisse moins tirer tant qu'il a des forces.
+   */
+  private corpulence = 0;
   private tempsCombat = 0;
   /** Énergie du poisson, de 1 (frais) à 0 (épuisé). */
   private energie = 1;
@@ -565,7 +591,8 @@ export class Peche {
     antenne.position.y = 0.2;
     this.bouchon.add(rouge, blanc, antenne);
     this.bouchon.visible = false;
-    ctx.scene.add(this.bouchon);
+    ctx.scene.add(this.eaux);
+    this.eaux.add(this.bouchon);
 
     // --- La ligne : un vrai fil avec une épaisseur, qui se tend, vibre et change de couleur ---
     const geoLigne = new LineGeometry();
@@ -577,7 +604,7 @@ export class Peche {
     this.ligne.frustumCulled = false;
     this.ligne.renderOrder = 5;
     this.ligne.visible = false;
-    ctx.scene.add(this.ligne);
+    this.eaux.add(this.ligne);
 
     const geoBas = new THREE.BufferGeometry();
     geoBas.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
@@ -585,7 +612,7 @@ export class Peche {
     this.basDeLigne = new THREE.Line(geoBas, rendreTrouble(new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 })));
     this.basDeLigne.frustumCulled = false;
     this.basDeLigne.visible = false;
-    ctx.scene.add(this.basDeLigne);
+    this.eaux.add(this.basDeLigne);
 
     const anneau = new THREE.RingGeometry(0.8, 1, 24);
     anneau.rotateX(-Math.PI / 2);
@@ -595,7 +622,7 @@ export class Peche {
     );
     this.eclaboussure.renderOrder = 3;
     this.eclaboussure.visible = false;
-    ctx.scene.add(this.eclaboussure);
+    this.eaux.add(this.eclaboussure);
 
     // --- Silhouette du poisson vue de dessus (tête vers +z) : corps, nageoires et queue qui bat ---
     const silhouette = (points: [number, number][]) => {
@@ -623,7 +650,7 @@ export class Peche {
     this.ombre.add(corps, this.queueOmbre);
     for (const s of [-1, 1]) this.ombre.add(silhouette([[s * 0.12, 0.2], [s * 0.3, 0.02], [s * 0.13, 0.08]]));
     this.ombre.visible = false;
-    ctx.scene.add(this.ombre);
+    this.eaux.add(this.ombre);
   }
 
   get actif(): boolean {
@@ -633,6 +660,7 @@ export class Peche {
   /** Passe en vue à la première personne, canne en main. */
   demarrer(origine: THREE.Vector3, lacet: number): void {
     this.origine.copy(origine);
+    this.roulisPont = this.piquePont = 0;
     this.lacet = lacet;
     this.tangage = -0.12;
     this.rafraichirEquipement();
@@ -683,12 +711,12 @@ export class Peche {
     this.moulinet.scale.setScalar(stats.moulinet.taille);
     const leurre = leurreChoisi(partie);
     if (this.leurreMontre !== leurre.id) {
-      if (this.leurreVisible) this.ctx.scene.remove(this.leurreVisible);
+      if (this.leurreVisible) this.eaux.remove(this.leurreVisible);
       this.leurreVisible = creerLeurre(leurre.id);
       // Jusqu'où descend l'hameçon sous le nœud du fil (au plus la hauteur d'un hameçon : un ver pend plus bas que lui).
       this.basLeurre = Math.min(0.2, -new THREE.Box3().setFromObject(this.leurreVisible).min.y);
       this.leurreVisible.visible = this.actif;
-      this.ctx.scene.add(this.leurreVisible);
+      this.eaux.add(this.leurreVisible);
       this.leurreMontre = leurre.id;
     }
   }
@@ -786,6 +814,19 @@ export class Peche {
     if (hauteurTerrain(nx, nz) < -0.15 && !surPonton(nx, nz, 0.3)) this.cible.set(nx, 0, nz);
   }
 
+  /**
+   * En bateau : le pêcheur est porté par le pont, qui monte, descend et penche avec les vagues. La vue monte et
+   * descend avec lui, et ne penche qu'un peu (`haut` : la verticale du pont) : assez pour sentir la houle, pas
+   * assez pour donner le mal de mer.
+   */
+  porter(x: number, y: number, z: number, haut: THREE.Vector3): void {
+    this.origine.set(x, y, z);
+    const versDroite = haut.x * Math.cos(this.lacet) - haut.z * Math.sin(this.lacet);
+    const versAvant = -haut.x * Math.sin(this.lacet) - haut.z * Math.cos(this.lacet);
+    this.roulisPont = -0.35 * Math.asin(Math.min(1, Math.max(-1, versDroite)));
+    this.piquePont = -0.25 * Math.asin(Math.min(1, Math.max(-1, versAvant)));
+  }
+
   private placerCamera(secousse: number): void {
     const cam = this.ctx.camera;
     // En marchant, la tête monte et descend un peu à chaque pas.
@@ -794,9 +835,9 @@ export class Peche {
     const tete = Math.abs(Math.sin(this.cheminMarche * 2.6)) * 0.045 * this.balancement;
     cam.position.set(this.origine.x, this.origine.y + REGLAGES.hauteurYeux + tete, this.origine.z);
     cam.rotation.set(
-      this.tangage + (Math.random() - 0.5) * secousse,
+      this.tangage + this.piquePont + (Math.random() - 0.5) * secousse,
       this.lacet + (Math.random() - 0.5) * secousse,
-      0,
+      this.roulisPont,
       'YXZ',
     );
     cam.updateMatrixWorld(true);
@@ -865,6 +906,15 @@ export class Peche {
       }
     }
     this.individu = null;
+    // Une eau où rien ne vit (encore) : le bouchon ne bougera pas.
+    if (!zonePeuplee(zoneDe(this.cible.x, this.cible.z))) {
+      if (!this.boudeDit) {
+        this.boudeDit = true;
+        this.ctx.ui.toast('L’eau du lac est limpide et parfaitement immobile… Pas une touche. On dirait que rien n’y vit — pour l’instant.', '', { icone: '🌋' });
+      }
+      this.chasse = null;
+      return null;
+    }
     // (L'éloignement de l'île, pas d'un îlot : au pied d'un îlot du large, on pêche bien des poissons du large.)
     const distanceRivage = eloignement(this.cible.x, this.cible.z) - RAYON_RIVAGE;
     const heure = this.ctx.partie().heure;
@@ -941,7 +991,7 @@ export class Peche {
       this.etat = 'visee';
       return;
     }
-    this.bout.getWorldPosition(this.depart);
+    this.versLEau(this.bout.getWorldPosition(this.depart));
     this.cible.set(cx, 0, cz);
     this.rythmeRamene = 0;
     this.aRamener = 0;
@@ -960,6 +1010,8 @@ export class Peche {
     this.materiel = stats;
     this.prise = 1;
     const forcePoisson = forceDe(espece);
+    const masse = espece === MOUETTE ? 0 : (this.individu?.poids ?? (espece.poidsMin + espece.poidsMax) / 2);
+    this.corpulence = Math.min(1, Math.max(0, Math.log10(Math.max(1, masse) / 10) / 2));
     // Une canne bien plus forte que le poisson rend le combat plus facile…
     const surplus = Math.min(1, Math.max(0, (stats.force - forcePoisson) / 100));
     // Même le plus petit poisson se défend un peu : la difficulté ne part pas de zéro
@@ -1074,7 +1126,7 @@ export class Peche {
   }
 
   private retirerOiseau(): void {
-    if (this.oiseau) this.ctx.scene.remove(this.oiseau);
+    if (this.oiseau) this.eaux.remove(this.oiseau);
     this.oiseau = null;
     this.vol = 'non';
     this.especeVolee = null;
@@ -1102,7 +1154,7 @@ export class Peche {
     // Le poisson libéré ne s'évanouit pas : il fait demi-tour et file loin du pêcheur.
     if (this.proie && this.proie.visible && this.espece && !this.espece.oiseau && this.vol !== 'pris' && this.proieDe === this.espece.id) {
       const p = this.proie.position;
-      this.ctx.surFuite?.(this.espece.id, this.proie.scale.x, p.x, p.y, p.z, this.capOmbre, this.origine.x, this.origine.z);
+      this.ctx.surFuite?.(this.espece.id, this.proie.scale.x, p.x, p.y + this.niveau, p.z, this.capOmbre, this.origine.x, this.origine.z);
       this.proie.visible = false;
     }
     // Le remue-ménage inquiète les poissons des alentours.
@@ -1162,14 +1214,21 @@ export class Peche {
     }
     const prix = prixDe(espece, poids);
     // On ne peut porter qu'un certain poids : si le sac est plein, le poisson est relâché.
+    // (À pied : ce qu'on porte sur soi. En bateau : en plus, la glacière du bord, si on en a une qui y tient.)
     const sac = sacDe(partie);
-    const place = poidsPorte(partie) + poids <= capaciteSac(partie);
+    const bord = this.ctx.bateauId?.() ?? null;
+    const cale = caleDe(partie, bord);
     let note = '';
-    if (place) partie.inventaire.push({ id: espece.id, poids, prix });
-    else {
+    if (!rangerPrise(partie, { id: espece.id, poids, prix }, bord)) {
       partie.stats.relachees++;
-      note = `🎒 Ton ${sac.nom.toLowerCase()} est plein : tu relâches ce poisson. Vends tes prises ou achète un plus grand sac chez le tailleur.`;
-      ui.toast('Sac plein : poisson relâché !', 'erreur', { icone: sac.icone });
+      const quoi = cale ? `${sac.nom.toLowerCase()} et ta ${cale.nom.toLowerCase()} sont pleins` : `${sac.nom.toLowerCase()} est plein`;
+      const conseil = bord
+        ? cale
+          ? 'Va vendre tes prises au restaurant.'
+          : 'Vends tes prises, ou achète une glacière de bord chez le tailleur.'
+        : 'Vends tes prises : à pied, on ne rapporte que ce qu’on peut porter. Les glacières, elles, restent sur les bateaux.';
+      note = `🎒 Ton ${quoi} : tu relâches ce poisson. ${conseil}`;
+      ui.toast('Plus de place : poisson relâché !', 'erreur', { icone: (cale ?? sac).icone });
     }
     partie.stats.prises++;
     partie.stats.kilos += poids;
@@ -1288,7 +1347,7 @@ export class Peche {
       // et si on continue à mouliner la tension grimpe jusqu'à casser : il faut arrêter de cliquer.
       this.fuite -= dt;
       this.tempsFuite += dt;
-      this.energie = Math.max(0, this.energie - dt * REGLAGES.coutFuite);
+      this.energie = Math.max(0, this.energie - (dt * REGLAGES.coutFuite) / (1 + 0.6 * this.corpulence));
       // (Le frein du moulinet le retient : il reprend d'autant moins de fil.)
       this.distance = Math.min(distanceMax - 0.5, this.distance + (((2.6 + 2.8 * coriace) * (1 + 0.4 * Math.min(2, this.exces))) / moulinet.frein) * dt);
       const montee = Math.min(1, this.tempsFuite / REGLAGES.monteeFuite);
@@ -1343,8 +1402,15 @@ export class Peche {
       viseTension = (REGLAGES.centreZone * this.cadence) / this.rythme + this.tirage + tireCanne * (0.6 + 0.4 * this.energie);
       // Un poisson fatigué se laisse ramener plus vite. Canne levée, le moulinet ne ramène presque rien.
       const vitesse =
-        REGLAGES.vitesseRamene * moulinet.vitesse * (1 - 0.45 * coriace) * (1.4 - 0.55 * this.energie) * (1 + this.bonusForce) * (1 - REGLAGES.freinCanne * this.levee);
-      const fatigue = (dt * (1 + avantagesBadges(this.ctx.partie()).fatigue)) / (REGLAGES.endurance * (1 + 1.6 * coriace));
+        REGLAGES.vitesseRamene *
+        moulinet.vitesse *
+        (1 - 0.45 * coriace) *
+        (1.4 - 0.55 * this.energie) *
+        // (Une grosse bête encore fraîche pèse de toute sa masse : on la ramène moins vite, même avec le meilleur matériel.)
+        (1 - 0.3 * this.corpulence * this.energie) *
+        (1 + this.bonusForce) *
+        (1 - REGLAGES.freinCanne * this.levee);
+      const fatigue = (dt * (1 + avantagesBadges(this.ctx.partie()).fatigue)) / (REGLAGES.endurance * (1 + 1.6 * coriace) * (1 + 0.7 * this.corpulence));
       if (this.tension >= this.bas) {
         // Ligne tendue, canne levée : le poisson lutte contre la canne et s'épuise ; chaque levée le tire un peu vers nous.
         this.energie = Math.max(0, this.energie - fatigue * REGLAGES.fatigueCanne * this.levee);
@@ -1520,7 +1586,7 @@ export class Peche {
         this.oiseau = creerPoisson(this.idOiseau);
         this.oiseau.scale.setScalar(this.idOiseau === 'goeland' ? 1.5 : 1.1);
         this.departVol.set(this.posBouchon.x + 7, 15, this.posBouchon.z + 5);
-        this.ctx.scene.add(this.oiseau);
+        this.eaux.add(this.oiseau);
         ui.alerte('Une mouette fonce sur ton poisson !');
         sons.mouette();
       }
@@ -1549,6 +1615,11 @@ export class Peche {
   }
 
   maj(dt: number, t: number): void {
+    // Le niveau de l'eau, là où l'on pêche : la mer, ou le lac perché du cratère. Tout ce que la pêche dessine
+    // (bouchon, fil, poisson, ombres) vit dans un repère posé sur cette eau.
+    this.niveau = niveauEau(this.origine.x, this.origine.z);
+    this.eaux.position.y = this.niveau;
+    this.eaux.updateMatrixWorld(true);
     if (this.etat === 'inactif') return;
     const { ui, sons, entrees, monde } = this.ctx;
     const sensibilite = this.ctx.options().sensibilite;
@@ -1963,11 +2034,11 @@ export class Peche {
 
     // --- Le vrai poisson ---
     if (this.proieDe !== e.id) {
-      if (this.proie) this.ctx.scene.remove(this.proie);
+      if (this.proie) this.eaux.remove(this.proie);
       this.proie = creerPoisson(e.id);
       this.vigueurProie = assouplir(this.proie);
       this.proieDe = e.id;
-      this.ctx.scene.add(this.proie);
+      this.eaux.add(this.proie);
     }
     const combat = this.etat === 'combat';
     const fougue = combat ? (this.tirageCible > 0 ? 1 : 0.35) : this.etat === 'touche' ? 1 : 0;
@@ -2193,7 +2264,7 @@ export class Peche {
     }
     // (Pendant la sortie de l'eau, le poisson pend juste sous la pointe : la canne plie simplement vers le bas.)
     if (combat || this.etat === 'touche') {
-      const pointe = this.bout.getWorldPosition(_pointe);
+      const pointe = this.versLEau(this.bout.getWorldPosition(_pointe));
       const but = combat && this.vol === 'pris' && this.oiseau ? this.becVol : this.posBouchon;
       _traction.subVectors(but, pointe);
       if (_traction.lengthSq() > 1e-4) {
@@ -2243,7 +2314,7 @@ export class Peche {
       // Le poisson volé pend à son bec, tête en haut, et frétille encore. L'hameçon est toujours dans sa gueule :
       // c'est donc au bec que finit le fil, et le bouchon suit, un peu plus haut sur la ligne.
       this.oiseau.updateMatrixWorld(true);
-      this.becVol.set(0.48, 0.045, 0).applyMatrix4(this.oiseau.matrixWorld);
+      this.versLEau(this.becVol.set(0.48, 0.045, 0).applyMatrix4(this.oiseau.matrixWorld));
       if (combat) {
         this.bouche.copy(this.becVol);
         this.boucheActive = true;
@@ -2251,7 +2322,7 @@ export class Peche {
       if (combat && this.proie && this.especeVolee && this.proieDe === this.especeVolee.id) {
         // (Jamais plus grand qu'une mouette ne peut raisonnablement en emporter à l'écran.)
         // (Et, comme le bouchon, un peu grossi avec la distance : sinon un petit poisson ne se verrait plus.)
-        const loin = 1 + this.oiseau.position.distanceTo(this.ctx.camera.position) * 0.03;
+        const loin = 1 + this.oiseau.position.distanceTo(this.oeil()) * 0.03;
         const taille = Math.min(0.9, Math.max(0.35, this.tailleProie)) * loin;
         this.proie.scale.setScalar(taille);
         this.vigueurProie.value += (0.8 - this.vigueurProie.value) * Math.min(1, dt * 6);
@@ -2267,7 +2338,7 @@ export class Peche {
     // En piqué, ailes presque repliées ; accrochée à la ligne, battements rapides et désordonnés.
     if (this.oiseau) battreAiles(this.oiseau, t * (this.vol === 'pris' ? 2.6 : 1.3), this.vol === 'pris' ? 1 : 0.4);
 
-    const haut = this.bout.getWorldPosition(_v);
+    const haut = this.versLEau(this.bout.getWorldPosition(_v));
 
     if (enMain) {
       // Le bouchon n'est pas vissé sous la pointe : il pend au bout d'un bout de fil et se balance
@@ -2331,11 +2402,11 @@ export class Peche {
     this.majHamecon(dt, t);
     if (this.etat === 'sortie' && this.espece && !this.espece.oiseau && this.proieDe !== this.espece.id) {
       // (Par sécurité : s'il n'y a pas encore de modèle pour ce poisson, on le fabrique.)
-      if (this.proie) this.ctx.scene.remove(this.proie);
+      if (this.proie) this.eaux.remove(this.proie);
       this.proie = creerPoisson(this.espece.id);
       this.vigueurProie = assouplir(this.proie);
       this.proieDe = this.espece.id;
-      this.ctx.scene.add(this.proie);
+      this.eaux.add(this.proie);
     }
     if (this.etat === 'sortie' && this.proie && this.proieDe === this.espece?.id) {
       // Une fois et demie sa vraie taille, comme les poissons qu'on voit nager (à l'écran, la vraie taille paraît
@@ -2394,7 +2465,7 @@ export class Peche {
     this.bouchon.visible = this.actif && !this.leurre.sansBouchon;
     this.basDeLigne.visible = this.actif && !this.leurre.sansBouchon && !emporte;
     // Le bouchon grossit avec la distance pour rester visible de loin.
-    const eloignement = this.bouchon.position.distanceTo(this.ctx.camera.position);
+    const eloignement = this.bouchon.position.distanceTo(this.oeil());
     this.bouchon.scale.setScalar(0.56 * (1 + eloignement * 0.05));
     if (emporte) {
       // La mouette tient le poisson, pas le bouchon : celui-ci est enfilé sur la ligne, un peu avant le bec.
@@ -2427,7 +2498,7 @@ export class Peche {
     // D'abord le fil le long de la canne : il suit la courbure de la tige, d'anneau en anneau.
     const debut = this.passages.length;
     this.passages.forEach((passage, i) => {
-      passage.getWorldPosition(_passage);
+      this.versLEau(passage.getWorldPosition(_passage));
       p[i * 3] = _passage.x;
       p[i * 3 + 1] = _passage.y;
       p[i * 3 + 2] = _passage.z;

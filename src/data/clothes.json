@@ -1,11 +1,34 @@
 {
   "sacs": [
-    { "id": "seau", "nom": "Petit seau", "icone": "🪣", "capacite": 12, "prix": 0, "description": "Le seau du débutant : quelques petits poissons, pas plus." },
-    { "id": "panier", "nom": "Panier en osier", "icone": "🧺", "capacite": 40, "prix": 175, "description": "Un panier tressé, assez grand pour une belle pêche du bord." },
-    { "id": "sac", "nom": "Sac à dos de pêcheur", "icone": "🎒", "capacite": 150, "prix": 1500, "description": "Un sac étanche à porter sur le dos : de quoi rapporter de gros poissons." },
-    { "id": "glaciere", "nom": "Glacière", "icone": "🧊", "capacite": 700, "prix": 9000, "description": "Le poisson reste frais : on peut y mettre un thon entier." },
-    { "id": "chariot", "nom": "Glacière à roulettes", "icone": "🛒", "capacite": 3000, "prix": 60000, "description": "Une énorme glacière sur roues, même pour un grand requin blanc." },
-    { "id": "caisson", "nom": "Caisson réfrigéré géant", "icone": "🚛", "capacite": 80000, "prix": 400000, "description": "Assez grand pour rapporter… un mégalodon." }
+    { "id": "seau", "nom": "Petit seau", "icone": "🪣", "capacite": 12, "prix": 0, "port": "main", "description": "Le seau du débutant, qu'on porte à la main : quelques petits poissons, pas plus." },
+    { "id": "panier", "nom": "Panier en osier", "icone": "🧺", "capacite": 40, "prix": 175, "port": "hanche", "description": "Un panier tressé porté à la hanche, en bandoulière : assez grand pour une belle pêche du bord." },
+    { "id": "sac", "nom": "Sac à dos de pêcheur", "icone": "🎒", "capacite": 150, "prix": 1500, "port": "dos", "description": "Un sac étanche à porter sur le dos : c'est le plus qu'on puisse emporter à pied." },
+    { "id": "glaciere", "nom": "Glacière de bord", "icone": "🧊", "capacite": 700, "prix": 9000, "port": "bateau", "bateaux": ["canot", "moteur", "chalutier"], "description": "Bien trop lourde à porter : elle reste calée dans le bateau. On peut y mettre un thon entier." },
+    { "id": "chariot", "nom": "Grand bac à glace", "icone": "📦", "capacite": 3000, "prix": 60000, "port": "bateau", "bateaux": ["moteur", "chalutier"], "description": "Un énorme bac isotherme arrimé sur le pont, même pour un grand requin blanc. Il lui faut un vrai pont." },
+    { "id": "caisson", "nom": "Caisson réfrigéré géant", "icone": "🚛", "capacite": 80000, "prix": 400000, "port": "bateau", "bateaux": ["chalutier"], "description": "Un conteneur frigorifique sur le pont avant du chalutier. Assez grand pour rapporter… un mégalodon." }
+  ],
+  "habits": [
+    { "id": "chemise", "piece": "haut", "nom": "Chemise à carreaux et gilet", "couleur": "#d9534a", "motif": "carreaux", "gilet": "#7a8450", "prix": 0, "description": "La tenue du pêcheur de l'île, avec son gilet à poches." },
+    { "id": "tshirt", "piece": "haut", "nom": "T-shirt blanc", "couleur": "#f3f1ea", "motif": "uni", "prix": 80, "description": "Simple et frais pour les jours de grand soleil." },
+    { "id": "mariniere", "piece": "haut", "nom": "Marinière", "couleur": "#2f4b7c", "motif": "rayures", "prix": 150, "description": "Les rayures des marins, indémodables." },
+    { "id": "polo", "piece": "haut", "nom": "Polo turquoise", "couleur": "#2a9d8f", "motif": "uni", "prix": 300, "description": "La couleur du lagon." },
+    { "id": "bucheron", "piece": "haut", "nom": "Chemise de bûcheron", "couleur": "#3a7d44", "motif": "carreaux", "prix": 450, "description": "De gros carreaux verts, bien chauds pour les matins frais." },
+    { "id": "rayee", "piece": "haut", "nom": "Chemise rayée orange", "couleur": "#f4a261", "motif": "rayures", "prix": 700, "description": "On te voit de loin sur le ponton." },
+    { "id": "cire", "piece": "haut", "nom": "Ciré jaune", "couleur": "#f4c20d", "motif": "uni", "prix": 1200, "description": "Le ciré des jours de tempête." },
+    { "id": "explorateur", "piece": "haut", "nom": "Chemise d'explorateur", "couleur": "#d8c9a3", "motif": "uni", "gilet": "#6b5a3c", "prix": 2500, "description": "Toile beige et gilet de brousse, pour les îles lointaines." },
+    { "id": "capitaine", "piece": "haut", "nom": "Vareuse de capitaine", "couleur": "#f8f9fa", "motif": "uni", "gilet": "#1d3557", "prix": 8000, "description": "Chemise blanche et gilet bleu marine : la tenue des grands bateaux." },
+    { "id": "dore", "piece": "haut", "nom": "Maillot doré", "couleur": "#d4a72c", "motif": "uni", "prix": 60000, "description": "Pour les pêcheurs qui ne savent plus quoi faire de leurs pièces." },
+    { "id": "short-bleu", "piece": "bas", "nom": "Short en jean", "couleur": "#35557a", "prix": 0, "description": "Le short de tous les jours." },
+    { "id": "short-kaki", "piece": "bas", "nom": "Short kaki", "couleur": "#8a7f55", "prix": 90, "description": "Solide, avec de grandes poches." },
+    { "id": "short-rouge", "piece": "bas", "nom": "Short rouge", "couleur": "#b23a48", "prix": 200, "description": "Un short de bain rouge vif." },
+    { "id": "short-blanc", "piece": "bas", "nom": "Short blanc", "couleur": "#ece6d8", "prix": 400, "description": "Très chic, mais attention aux écailles." },
+    { "id": "short-lagon", "piece": "bas", "nom": "Short lagon", "couleur": "#16a5a5", "prix": 900, "description": "Bleu comme l'eau du bord de plage." },
+    { "id": "short-noir", "piece": "bas", "nom": "Short noir", "couleur": "#2a2a30", "prix": 1500, "description": "Sobre : il va avec tout." },
+    { "id": "cuir", "piece": "chaussures", "nom": "Chaussures en cuir", "couleur": "#8a5a2b", "prix": 0, "description": "De bonnes chaussures de marche." },
+    { "id": "baskets", "piece": "chaussures", "nom": "Baskets blanches", "couleur": "#f2f2f2", "prix": 120, "description": "Légères, pour courir sur la plage." },
+    { "id": "bottes", "piece": "chaussures", "nom": "Chaussures vertes de pêcheur", "couleur": "#3d5a3a", "prix": 350, "description": "Elles ne craignent pas l'eau." },
+    { "id": "bateau", "piece": "chaussures", "nom": "Chaussures bateau", "couleur": "#274472", "prix": 800, "description": "Bleu marine : elles ne glissent pas sur le pont." },
+    { "id": "rouges", "piece": "chaussures", "nom": "Chaussures rouges", "couleur": "#c1272d", "prix": 2000, "description": "Impossible de les perdre de vue." }
   ],
   "chapeaux": [
     { "id": "paille", "nom": "Chapeau de paille", "prix": 0, "description": "Le chapeau du pêcheur de l'île." },

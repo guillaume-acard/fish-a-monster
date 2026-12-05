@@ -4,6 +4,7 @@
 // Tout est construit dans le repère de la maison (x en travers, z vers la porte), comme la maison elle-même.
 import * as THREE from 'three';
 import { BADGES, medaille } from './badges';
+import { cadresChantiers } from './chantiers';
 import { CHAPEAUX } from './clothes';
 import { especeParId, formaterPoids, type Espece } from './fish';
 import { creerPoisson, empailler, longueurAffichee } from './fishmodel';
@@ -375,6 +376,9 @@ export class Interieur {
     const L = M.demiLargeur;
     const debut = M.arriere + 0.35;
     const fin = MILIEU_MAISON - 1.15;
+
+    // ---------- Les souvenirs des chantiers de l'île, de part et d'autre de la porte ----------
+    this.contenu.add(cadresChantiers(partie));
 
     // ---------- Les trophées, au mur du fond ----------
     partie.trophees.slice(-placesTrophees(partie)).forEach((trophee, i) => {

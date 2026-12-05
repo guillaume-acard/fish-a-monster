@@ -52,6 +52,13 @@
       "legendaire": 30,
       "mythique": 20,
       "secret": 10
+    },
+    "lac": {
+      "commun": 60,
+      "rare": 30,
+      "legendaire": 8,
+      "mythique": 2,
+      "secret": 0
     }
   },
   "poissons": [

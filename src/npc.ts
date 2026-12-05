@@ -1,7 +1,7 @@
 // Les passants : ils se promènent sur la plage, d'un point au hasard à un autre.
 import * as THREE from 'three';
 import { animerMarche, creerPersonnage, garnirCanne, poserMain, vaciller, type Personnage } from './player';
-import { BATIMENTS, OBSTACLES, RAYON_RIVAGE, distanceIle, estMarchable, formeIle, hauteurPlancher, hauteurTerrain, surPonton, versLeLarge, type Frappeur } from './world';
+import { BATIMENTS, OBSTACLES, RAYON_RIVAGE, distanceIle, estMarchable, rayonIle, hauteurPlancher, hauteurTerrain, surPonton, versLeLarge, type Frappeur } from './world';
 import { MAT_PEINT_DOUBLE, assembler, boite, boule, cylindre, piece } from './outils3d';
 import { battreAiles, creerMouette, creerPoisson } from './fishmodel';
 import { aspectCanne } from './rodmodel';
@@ -58,8 +58,8 @@ function pointSurLaPlage(): { x: number; z: number } {
   for (;;) {
     const angle = Math.random() * Math.PI * 2;
     const d = 39 + Math.random() * 18;
-    const x = Math.sin(angle) * d * formeIle(angle);
-    const z = Math.cos(angle) * d * formeIle(angle);
+    const x = Math.sin(angle) * rayonIle(angle, d);
+    const z = Math.cos(angle) * rayonIle(angle, d);
     if (BATIMENTS.every((b) => Math.hypot(x - b.x, z - b.z) > b.rayon + 3)) {
       return { x, z };
     }
@@ -642,100 +642,6 @@ export class Mouettes {
   }
 }
 
-/**
- * Un voilier qui passe au loin, pour le décor : de temps en temps il traverse la mer d'un bord à l'autre de
- * l'horizon, bien au-delà de la haute mer (on ne peut pas le rejoindre), puis disparaît un moment.
- */
-export class Voilier {
-  private groupe = new THREE.Group();
-  private temps = 0;
-  /** Secondes avant le prochain passage (quand il n'est pas en mer). */
-  private attente = 12;
-  private enMer = false;
-  private x = 0;
-  private z = 0;
-  private dx = 0;
-  private dz = 1;
-  /** Chemin qu'il lui reste à parcourir, en mètres. */
-  private reste = 0;
-
-  constructor(scene: THREE.Scene) {
-    // Une voile : un triangle dans le plan de la coque (x = vers l'avant, y = vers le haut), un peu gonflé par le vent.
-    const voile = (points: [number, number][], couleur: number, bordee: number, ecart = 0) => {
-      const forme = new THREE.Shape();
-      forme.moveTo(points[0][0], points[0][1]);
-      for (const [a, b] of points.slice(1)) forme.lineTo(a, b);
-      forme.closePath();
-      const geo = new THREE.ShapeGeometry(forme);
-      geo.rotateY(-Math.PI / 2);
-      return piece(geo, couleur, ecart, 0, 0, 0, bordee, 0);
-    };
-    const coque = 0xfdfdfd;
-    const p: THREE.BufferGeometry[] = [
-      // La coque effilée (l'avant vers +z), son liseré, le pont, le rouf et le gouvernail.
-      boule(coque, 1, 0, 0.35, 0, 1.7, 1.15, 6.6),
-      boule(0x1d4e89, 1, 0, 0.05, 0, 1.72, 0.55, 6.62),
-      boite(0xc9a26b, 2.6, 0.12, 9.5, 0, 1.38, -0.3),
-      boite(coque, 1.8, 0.7, 3.2, 0, 1.75, -0.6),
-      boite(0x1d4e89, 1.84, 0.2, 3.24, 0, 1.75, -0.6),
-      boite(0x8a5a33, 0.12, 0.9, 0.9, 0, 1.6, -5.6),
-      // Le mât, la bôme, et le petit fanion rouge tout en haut.
-      cylindre(0x8a5a33, 0.11, 15.5, 0, 9.1, 0.9),
-      cylindre(0x8a5a33, 0.08, 6.2, 0, 2.9, -2.2, Math.PI / 2, 0, 0),
-      boite(0xe63946, 0.03, 0.4, 0.9, 0, 16.6, 0.45),
-      // La grand-voile derrière le mât, le foc devant.
-      voile([[0.75, 3.1], [0.75, 16.3], [-5.2, 3.1]], 0xffffff, 0.22),
-      voile([[1.1, 2.4], [1.05, 14.8], [6.3, 1.9]], 0xf3ead2, 0.3),
-      // Une bande de couleur en travers de la grand-voile.
-      // (Posée de chaque côté de la voile, à quelques centimètres, pour qu'on la voie des deux bords.)
-      voile([[0.7, 7.2], [0.7, 8.3], [-2.75, 8.3], [-3.25, 7.2]], 0xe63946, 0.22, 0.05),
-      voile([[0.7, 7.2], [0.7, 8.3], [-2.75, 8.3], [-3.25, 7.2]], 0xe63946, 0.22, -0.05),
-    ];
-    const maillage = assembler(p, MAT_PEINT_DOUBLE);
-    maillage.receiveShadow = false;
-    this.groupe.add(maillage);
-    this.groupe.scale.setScalar(1.5);
-    this.groupe.visible = false;
-    scene.add(this.groupe);
-  }
-
-  maj(dt: number): void {
-    this.temps += dt;
-    if (!this.enMer) {
-      this.attente -= dt;
-      if (this.attente > 0) return;
-      // Nouveau passage : une ligne droite qui frôle le monde du jeu sans y entrer. Le plus souvent du côté
-      // de la plage du départ, pour qu'on le voie passer.
-      const cote = (Math.random() < 0.7 ? (Math.random() - 0.5) * 2.6 : Math.random() * Math.PI * 2) - 0.2;
-      const eloigne = 520 + Math.random() * 130;
-      const sens = Math.random() < 0.5 ? 1 : -1;
-      const demiTrajet = 1150;
-      // (`cote` : la direction du point le plus proche de l'île ; le voilier file en travers de cette direction.)
-      this.dx = Math.cos(cote) * sens;
-      this.dz = -Math.sin(cote) * sens;
-      this.x = Math.sin(cote) * eloigne - this.dx * demiTrajet;
-      this.z = Math.cos(cote) * eloigne - this.dz * demiTrajet;
-      this.reste = demiTrajet * 2;
-      this.enMer = true;
-      this.groupe.visible = true;
-      this.groupe.rotation.y = Math.atan2(this.dx, this.dz);
-    }
-    const pas = 8.5 * dt;
-    this.x += this.dx * pas;
-    this.z += this.dz * pas;
-    this.reste -= pas;
-    // Il tangue doucement, penché par le vent dans ses voiles.
-    this.groupe.position.set(this.x, -0.35 + Math.sin(this.temps * 0.9) * 0.18, this.z);
-    this.groupe.rotation.z = 0.1 + Math.sin(this.temps * 0.7) * 0.035;
-    this.groupe.rotation.x = Math.sin(this.temps * 1.1) * 0.03;
-    if (this.reste <= 0) {
-      this.enMer = false;
-      this.groupe.visible = false;
-      this.attente = 50 + Math.random() * 110;
-    }
-  }
-}
-
 // ---------- Le pêcheur du bord ----------
 
 type EtatPecheur = 'marche' | 'lance' | 'peche' | 'ferre' | 'remonte';
@@ -768,6 +674,22 @@ export class PecheurDuBord {
   private z = 0;
   /** Dans quel sens il fait le tour de l'île (1 ou -1). */
   private sens = Math.random() < 0.5 ? 1 : -1;
+  /**
+   * Le joueur (à cette position) rentre-t-il dans le pêcheur ? Lui ne bouge pas (il est à sa pêche, ou il suit
+   * son chemin) : c'est le joueur qu'il faut écarter, de `ecart` mètres dans la direction (nx, nz).
+   */
+  heurter(jx: number, jy: number, jz: number): { nx: number; nz: number; ecart: number } | null {
+    // (En sautant par-dessus, on ne le touche pas.)
+    if (jy > hauteurTerrain(this.x, this.z) + 1.1) return null;
+    const dx = jx - this.x;
+    const dz = jz - this.z;
+    const d = Math.hypot(dx, dz);
+    const mini = RAYON_PERSONNE * 2;
+    if (d >= mini) return null;
+    if (d < 1e-4) return { nx: 1, nz: 0, ecart: mini };
+    return { nx: dx / d, nz: dz / d, ecart: mini - d };
+  }
+
   /** De combien il s'écarte de l'eau pour contourner un rocher, un parasol… */
   private retrait = 0;
   private bloque = 0;
@@ -819,7 +741,7 @@ export class PecheurDuBord {
     // Il part d'un endroit dégagé de la plage.
     for (let essai = 0; essai < 300; essai++) {
       const angle = Math.random() * Math.PI * 2;
-      const d = RIVE_PECHEUR * formeIle(angle);
+      const d = rayonIle(angle, RIVE_PECHEUR);
       this.x = Math.sin(angle) * d;
       this.z = Math.cos(angle) * d;
       if (this.libre(this.x, this.z) && Math.abs(distanceIle(this.x, this.z) - RIVE_PECHEUR) < 1.5) break;

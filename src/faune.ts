@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { battreAiles, creerMouette, mandibule } from './fishmodel';
 import { ILOTS, type Ilot } from './ile';
-import { boite, boule, cylindre, fusionner, piece, teinter } from './outils3d';
+import { boite, boule, cylindre, fusionner, geometrieEtoile, piece, teinter } from './outils3d';
 import { rendreTrouble } from './shaders';
 import type { Banc, Bancs } from './shoals';
 import { VENT } from './vent';
@@ -966,12 +966,12 @@ class Lucioles {
     scene.add(this.points);
   }
 
-  /** Les nuées qu'on peut photographier : autour de chaque buisson où dansent au moins quatre lucioles. */
+  /** Les nuées qu'on peut photographier : autour de chaque buisson où dansent au moins trois lucioles. */
   nuees(sortie: SujetPhoto[]): void {
     if (!this.points.visible) return;
     const compte = new Map<THREE.Vector3, number>();
     for (const b of this.buissonsChoisis) if (b) compte.set(b, (compte.get(b) ?? 0) + 1);
-    for (const [b, n] of compte) if (n >= 4) sortie.push({ animal: 'luciole', centre: new THREE.Vector3(b.x, b.y + 0.2, b.z), rayon: 2.3 });
+    for (const [b, n] of compte) if (n >= 3) sortie.push({ animal: 'luciole', centre: new THREE.Vector3(b.x, b.y + 0.2, b.z), rayon: 1.7 });
   }
 
   maj(dt: number, c: AutourDeLaFaune): void {
@@ -1012,7 +1012,7 @@ class Lucioles {
 
 // ---------- Le chat du village ----------
 
-type EtatChat = 'marche' | 'assis' | 'dort' | 'suit';
+type EtatChat = 'marche' | 'assis' | 'dort' | 'suit' | 'mange';
 
 /** Les longueurs des os des pattes du chat (prises sur un chat vu de profil), et la place de l'épaule et de la hanche. */
 const PATTES = { bras: 0.09, avantBras: 0.125, cuisse: 0.1, jambe: 0.115, pied: 0.085 };
@@ -1047,6 +1047,26 @@ class Chat {
   private silence = 0;
   /** Appelé quand le chat vient réclamer du poisson. */
   surMiaou: () => void = () => {};
+  /** Le petit poisson qu'on vient de lui donner, posé devant lui : il rapetisse à mesure qu'il le mange. */
+  private repas: THREE.Mesh;
+  /** De 0 à 1 : il a le nez dans son poisson. */
+  private festin = 0;
+  /** Secondes pendant lesquelles, repu, il ne réclame plus rien. */
+  private repu = 0;
+
+  /** Peut-on lui donner un poisson ? (Il est tout près, et il n'est pas déjà en train de manger.) */
+  aPortee(x: number, z: number): boolean {
+    return this.etat !== 'mange' && Math.hypot(x - this.x, z - this.z) < 2.1;
+  }
+
+  /** On lui donne un petit poisson (`longueur`, en mètres) : il le mange sur place, puis ronronne, repu. */
+  nourrir(longueur: number): void {
+    this.etat = 'mange';
+    this.chrono = 5.5;
+    this.repu = 150;
+    this.repas.scale.set(longueur, longueur * 0.3, longueur * 0.42);
+    this.repas.visible = true;
+  }
 
   /** Ses coins préférés au village. */
   private coins = [
@@ -1238,6 +1258,10 @@ class Chat {
 
     this.groupe.add(this.corps);
     this.groupe.scale.setScalar(1.25);
+    this.repas = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), new THREE.MeshStandardMaterial({ color: 0xa9bccb, roughness: 0.45, metalness: 0.25 }));
+    this.repas.position.set(0.25, 0.02, 0);
+    this.repas.visible = false;
+    this.groupe.add(this.repas);
     scene.add(this.groupe);
   }
 
@@ -1256,14 +1280,23 @@ class Chat {
     const loinJoueur = Math.hypot(dxJ, dzJ);
     const nuit = jour(c.heure) < 0.5;
     // Il a senti le poisson : il vient se frotter aux jambes du pêcheur et le suit un moment.
-    if (this.etat !== 'suit' && c.poissons > 0 && !c.bateau && loinJoueur < 7 && this.silence <= 0) {
+    this.repu -= dt;
+    if (this.etat !== 'suit' && this.etat !== 'mange' && this.repu <= 0 && c.poissons > 0 && !c.bateau && loinJoueur < 7 && this.silence <= 0) {
       this.etat = 'suit';
       this.chrono = hasard(18, 30);
       this.silence = 90;
       this.surMiaou();
     }
     let vitesse = 0;
-    if (this.etat === 'suit') {
+    if (this.etat === 'mange') {
+      // Le nez dans son poisson, qui disparaît bouchée après bouchée. Ensuite il s'assoit et se lèche les babines.
+      if (this.chrono < 4.5) this.repas.scale.multiplyScalar(Math.max(0, 1 - dt * 0.55));
+      if (this.chrono <= 0) {
+        this.repas.visible = false;
+        this.etat = 'assis';
+        this.chrono = hasard(8, 14);
+      }
+    } else if (this.etat === 'suit') {
       if (this.chrono <= 0 || loinJoueur > 16 || c.poissons === 0 || c.bateau) {
         this.etat = 'assis';
         this.chrono = hasard(4, 9);
@@ -1300,7 +1333,8 @@ class Chat {
       this.cap += tour(Math.atan2(-dzJ, dxJ) - this.cap) * Math.min(1, dt * 2.5);
     }
     this.allure += ((vitesse > 0 ? 1 : 0) - this.allure) * Math.min(1, dt * 8);
-    this.assis += ((vitesse === 0 && this.etat !== 'dort' ? 1 : 0) - this.assis) * Math.min(1, dt * 4);
+    this.assis += ((vitesse === 0 && this.etat !== 'dort' && this.etat !== 'mange' ? 1 : 0) - this.assis) * Math.min(1, dt * 4);
+    this.festin += ((this.etat === 'mange' ? 1 : 0) - this.festin) * Math.min(1, dt * 5);
     this.couche += ((this.etat === 'dort' ? 1 : 0) - this.couche) * Math.min(1, dt * 2.5);
 
     // Le pas avance avec le chemin parcouru : un cycle de pattes par seconde environ à la marche, davantage au trot.
@@ -1314,8 +1348,13 @@ class Chat {
     // Debout : le tronc à hauteur de pattes. Assis : l'arrière au sol, le buste redressé. Couché : à plat, en boule.
     const hauteur = HAUTEUR_DEBOUT - 0.078 * this.assis * (1 - this.couche) - 0.172 * this.couche;
     this.corps.position.y = hauteur + Math.abs(Math.sin(pas)) * 0.008 * this.allure + Math.sin(this.phase * 1.4) * 0.004 * this.couche;
-    this.corps.rotation.set(0.5 * this.couche, 0, 0.65 * this.assis * (1 - this.couche));
-    this.tete.rotation.set(0, Math.sin(this.phase * 0.6) * 0.5 * this.assis * (1 - this.couche), -0.6 * this.assis * (1 - this.couche) - 0.3 * this.couche);
+    // (Quand il mange : debout, l'avant du corps baissé, la tête au ras du sol, qui s'agite à chaque bouchée.)
+    this.corps.rotation.set(0.5 * this.couche, 0, 0.65 * this.assis * (1 - this.couche) - 0.26 * this.festin);
+    this.tete.rotation.set(
+      0,
+      Math.sin(this.phase * 0.6) * 0.5 * this.assis * (1 - this.couche) * (1 - this.festin),
+      -0.6 * this.assis * (1 - this.couche) - 0.3 * this.couche - (1.0 + 0.1 * Math.sin(this.phase * 11)) * this.festin,
+    );
     for (const p of this.pattes) {
       // Où est le pied ? Chaque patte a son tour dans le cycle. Posée (les deux tiers du temps), elle recule sur le
       // sol à la vitesse où le corps avance : le pied ne glisse pas. Levée, elle revient vers l'avant en l'air.
@@ -2326,53 +2365,6 @@ class Meduses {
 }
 
 // ---------- Les étoiles de mer ----------
-
-/**
- * Une étoile de mer en volume : cinq bras charnus, bombés le long de leur arête et qui s'affinent vers une pointe
- * un peu relevée, autour d'un cœur plus épais. On garde, pour chaque sommet, son angle autour du cœur et sa distance
- * au cœur (0 à 1) : c'est ce qui permet de faire onduler les bras.
- */
-function geometrieEtoile(): { geo: THREE.BufferGeometry; angles: Float32Array; distances: Float32Array } {
-  const TOURS = 60;
-  const ANNEAUX = 7;
-  const sommets: number[] = [];
-  const teintes: number[] = [];
-  const faces: number[] = [];
-  const angles: number[] = [];
-  const distances: number[] = [];
-  for (let j = 0; j <= ANNEAUX; j++) {
-    const t = j / ANNEAUX;
-    for (let i = 0; i < TOURS; i++) {
-      const a = (i / TOURS) * Math.PI * 2;
-      // 1 sur l'axe d'un bras, 0 dans le creux entre deux bras.
-      const bras = Math.pow(0.5 + 0.5 * Math.cos(5 * a), 1.7);
-      const rayon = 0.075 + 0.16 * bras;
-      const r = rayon * t;
-      const coeur = Math.exp(-(r * r) / 0.006);
-      const y = 0.014 + (0.06 * coeur + 0.045 * bras * (1 - t * t)) * (1 - Math.pow(t, 6)) + 0.012 * bras * t * t * t;
-      sommets.push(Math.cos(a) * r, y, Math.sin(a) * r);
-      angles.push(a);
-      distances.push(r / 0.235);
-      // Petits grains clairs sur le dos, bord un peu plus sombre.
-      const grain = (i * 7 + j * 13) % 5 === 0 && t > 0.15 && t < 0.9 ? 1.25 : 1;
-      const c = (0.78 + 0.22 * (1 - t)) * grain;
-      teintes.push(c, c, c);
-    }
-  }
-  for (let j = 0; j < ANNEAUX; j++) {
-    for (let i = 0; i < TOURS; i++) {
-      const a = j * TOURS + i;
-      const b = j * TOURS + ((i + 1) % TOURS);
-      faces.push(a, b, a + TOURS, b, b + TOURS, a + TOURS);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(sommets, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(teintes, 3));
-  geo.setIndex(faces);
-  geo.computeVertexNormals();
-  return { geo, angles: Float32Array.from(angles), distances: Float32Array.from(distances) };
-}
 
 interface Etoile {
   groupe: THREE.Group;

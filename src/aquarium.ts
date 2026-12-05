@@ -162,7 +162,7 @@ export class Aquarium {
     // Les bancs les plus proches d'abord, pour garder ceux-là si on atteint le maximum.
     const proches = this.bancs.liste
       .map((b) => ({ b, d: Math.hypot(b.x - cx, b.z - cz) }))
-      .filter((e) => e.d < PORTEE + 15)
+      .filter((e) => e.d < PORTEE + 50)
       .sort((a, b) => a.d - b.d);
     for (const { b } of proches) {
       for (const individu of b.individus) {

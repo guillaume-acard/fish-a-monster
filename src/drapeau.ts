@@ -10,7 +10,7 @@ import { VENT } from './vent';
 import { OBSTACLES, hauteurTerrain } from './world';
 
 /** Où il est planté (sur le sable, entre le point de départ et la boutique). */
-export const DRAPEAU = { x: 9, z: 53.5 };
+export const DRAPEAU = { x: 9, z: 68.5 };
 
 const HAUTEUR_MAT = 5.2;
 const LONGUEUR = 1.9;

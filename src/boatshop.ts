@@ -1,7 +1,7 @@
 // La cabane du vendeur de bateaux, devant le ponton : c'est lui qui vend les bateaux (et qui ouvre le ponton).
 import type { Sons } from './audio';
 import { MODELES } from './boats';
-import { PRIX_LITRE, bonusMoteur, capacite, essence, estAMoteur, prixDuPlein, prixRemorquage, prochainMoteur, prochainReservoir } from './essence';
+import { bonusMoteur, capacite, essence, estAMoteur, prixDuPlein, prixLitre, prixRemorquage, prochainMoteur, prochainReservoir } from './essence';
 import { formaterArgent } from './fish';
 import type { Partie } from './save';
 import { echapper, el } from './ui';
@@ -67,9 +67,9 @@ export class Chantier {
     const moteur = MODELES.find((m) => m.id === arg && estAMoteur(m.id) && partie.bateaux.includes(m.id));
     if (action === 'plein' && moteur && this.ctx.auPonton(moteur.id)) {
       // (Pas assez pour le plein : on met ce qu'on peut payer.)
-      const litres = Math.min(capacite(partie, moteur.id) - essence(partie, moteur.id), Math.floor(partie.argent / PRIX_LITRE));
+      const litres = Math.min(capacite(partie, moteur.id) - essence(partie, moteur.id), Math.floor(partie.argent / prixLitre(moteur.id)));
       if (litres > 0) {
-        partie.argent -= Math.min(partie.argent, Math.ceil(litres * PRIX_LITRE));
+        partie.argent -= Math.min(partie.argent, Math.ceil(litres * prixLitre(moteur.id)));
         partie.essence[moteur.id] = essence(partie, moteur.id) + litres;
         sons.piece();
       } else sons.refus();
@@ -115,7 +115,7 @@ export class Chantier {
     if (auPonton) {
       pompe =
         plein > 0
-          ? `<button data-action="plein" data-arg="${id}" ${partie.argent < PRIX_LITRE ? 'disabled' : ''}>⛽ Faire le plein · 🪙 ${formaterArgent(plein)}</button>`
+          ? `<button data-action="plein" data-arg="${id}" ${partie.argent < prixLitre(id) ? 'disabled' : ''}>⛽ Faire le plein · 🪙 ${formaterArgent(plein)}</button>`
           : '<button disabled>Plein fait ✔</button>';
     } else if (reste <= 0) {
       const prix = prixRemorquage(modele);
@@ -131,7 +131,7 @@ export class Chantier {
     return `<div class="ligne essence">
         <div class="grandit"><span class="nom">⛽ Essence du ${echapper(modele.nom.toLowerCase())}</span>
         <div class="jauge-essence"><div style="width:${(part * 100).toFixed(0)}%;background:${couleur}"></div></div>
-        <div class="detail">${Math.round(reste)} / ${max} L · 🪙 ${PRIX_LITRE} le litre${auPonton ? '' : reste <= 0 ? ' · en panne sèche, loin du ponton' : ' · il n’est pas au ponton'}</div></div>
+        <div class="detail">${Math.round(reste)} / ${max} L · 🪙 ${prixLitre(id)} le litre${auPonton ? '' : reste <= 0 ? ' · en panne sèche, loin du ponton' : ' · il n’est pas au ponton'}</div></div>
         ${pompe}${reservoir}${puissance}</div>`;
   }
 

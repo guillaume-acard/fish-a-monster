@@ -149,6 +149,16 @@ const arrondi = (v: number, k = 1000) => Math.round(v * k) / k;
 /** Un poisson au bout de la ligne d'un autre joueur le reste ce temps-là sans nouvelles (son jeu le rappelle sans cesse). */
 const DUREE_LIGNE = 8;
 
+/**
+ * De combien les poissons de cette espèce s'écartent du centre de leur banc : 1 pour les petits (un banc serré,
+ * dans un cercle de 8 m), jusqu'à 5 pour les géants (ils rôdent à 40 m les uns des autres).
+ */
+export const ETALEMENT_MAX = 5;
+export function etalement(espece: Espece): number {
+  const longueur = 0.3 * Math.cbrt(espece.poidsMax);
+  return Math.min(ETALEMENT_MAX, Math.max(1, longueur / 0.6));
+}
+
 export class Bancs {
   liste: Banc[] = [];
   /** Les bons coins (les remous) : quand un banc déménage, il s'installe souvent sur l'un d'eux. */
@@ -230,7 +240,7 @@ export class Bancs {
     // Pour bien commencer : un banc bien garni juste devant la plage de départ.
     const premier = this.liste[0];
     premier.poissons = premier.max;
-    this.placer(premier, 2, 72);
+    this.placer(premier, 2, 87);
     premier.sejour = REGLAGES_BANCS.sejourMax;
   }
 
@@ -276,7 +286,8 @@ export class Bancs {
       Math.random() < REGLAGES_BANCS.partDominante
         ? b.dominante
         : tirerPoisson(b.zone, 1, this.distanceRivage(b), (e) => activite(e, this.heure));
-    const rayon = 1.5 + Math.random() * 7;
+    // (Les gros poissons ne nagent pas serrés : chacun rôde dans un grand cercle, il faut les chercher.)
+    const rayon = (1.5 + Math.random() * 7) * etalement(espece);
     return {
       id: prochainId++,
       espece,
@@ -343,7 +354,7 @@ export class Bancs {
   candidats(x: number, z: number, rayon: number): Candidat[] {
     const liste: Candidat[] = [];
     for (const b of this.liste) {
-      if (Math.hypot(b.x - x, b.z - z) > rayon + 14) continue;
+      if (Math.hypot(b.x - x, b.z - z) > rayon + 14 * ETALEMENT_MAX) continue;
       for (const individu of this.visibles(b)) {
         const p = this.position(b, individu);
         const distance = Math.hypot(p.x - x, p.z - z);
@@ -538,7 +549,9 @@ export class Bancs {
     let total = 0;
     for (const b of this.liste) {
       const d = Math.hypot(b.x - x, b.z - z);
-      if (d < REGLAGES_BANCS.rayon) total += this.effectif(b) * (1 - d / REGLAGES_BANCS.rayon);
+      // (Un banc de gros poissons, plus étalé, compte sur un plus grand cercle.)
+      const portee = REGLAGES_BANCS.rayon * Math.sqrt(etalement(b.dominante));
+      if (d < portee) total += this.effectif(b) * (1 - d / portee);
     }
     return total;
   }

@@ -2,7 +2,7 @@
 import donnees from './data/fish.json';
 
 export type Rarete = 'commun' | 'rare' | 'legendaire' | 'mythique' | 'secret';
-export type Zone = 'bord' | 'large' | 'hauteMer';
+export type Zone = 'bord' | 'large' | 'hauteMer' | 'lac';
 
 export interface Espece {
   id: string;
@@ -93,6 +93,7 @@ export function tirerPoisson(
   attirance: (espece: Espece) => number = () => 1,
 ): Espece {
   const presents = ESPECES.filter((e) => e.zones.includes(zone) && distanceRivage >= (e.distanceMin ?? 0));
+  const part = CHANCES[zone] ?? CHANCES.bord;
 
   for (const speciale of presents) {
     if (speciale.chanceSpeciale && Math.random() < speciale.chanceSpeciale * chance * attirance(speciale)) return speciale;
@@ -104,7 +105,7 @@ export function tirerPoisson(
   const poids = normaux.map((e) => {
     const rang = ORDRE_RARETES.indexOf(e.rarete);
     const voisins = normaux.filter((autre) => autre.rarete === e.rarete).length;
-    return ((CHANCES[zone][e.rarete] * presence(e.rarete, distanceRivage) * Math.pow(chance, rang * 0.6)) / voisins) * attirance(e);
+    return ((part[e.rarete] * presence(e.rarete, distanceRivage) * Math.pow(chance, rang * 0.6)) / voisins) * attirance(e);
   });
   const total = poids.reduce((x, y) => x + y, 0);
   let tirage = Math.random() * total;
@@ -125,11 +126,16 @@ export function partDesProies(zone: Zone, distanceRivage: number, attirance: (es
   let proies = 0;
   for (const e of presents) {
     const voisins = presents.filter((autre) => autre.rarete === e.rarete).length;
-    const poids = (CHANCES[zone][e.rarete] * presence(e.rarete, distanceRivage)) / voisins;
+    const poids = ((CHANCES[zone] ?? CHANCES.bord)[e.rarete] * presence(e.rarete, distanceRivage)) / voisins;
     total += poids;
     if (attirance(e) > 0) proies += poids;
   }
   return total > 0 ? proies / total : 0;
+}
+
+/** Des poissons vivent-ils dans cette zone ? (Le lac du cratère attend encore les siens.) */
+export function zonePeuplee(zone: Zone): boolean {
+  return ESPECES.some((e) => e.zones.includes(zone));
 }
 
 /** Poids au hasard dans la fourchette : les gros sont plus rares, la chance aide. */

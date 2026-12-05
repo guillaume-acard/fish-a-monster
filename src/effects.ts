@@ -1,4 +1,5 @@
 // Effets visuels : gouttes d'eau, sillage des bateaux et traitement final de l'image.
+import { niveauEau } from './grandeile';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
@@ -24,6 +25,8 @@ interface Goutte {
   vz: number;
   taille: number;
   active: boolean;
+  /** Le niveau de l'eau là où elle a jailli (0 en mer) : c'est là qu'elle retombe. */
+  niveau: number;
 }
 
 /** Gouttes d'eau qui jaillissent puis retombent (éclaboussures). */
@@ -41,7 +44,7 @@ export class Gouttes {
     );
     this.maillage.frustumCulled = false;
     for (let i = 0; i < nombre; i++) {
-      this.gouttes.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, taille: 1, active: false });
+      this.gouttes.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, taille: 1, active: false, niveau: 0 });
       this.maillage.setMatrixAt(i, CACHE);
     }
     scene.add(this.maillage);
@@ -55,7 +58,8 @@ export class Gouttes {
     const g = this.gouttes[this.suivante];
     this.suivante = (this.suivante + 1) % this.gouttes.length;
     g.x = x;
-    g.y = y;
+    g.niveau = niveauEau(x, z);
+    g.y = y + g.niveau;
     g.z = z;
     g.vx = vx;
     g.vy = vy;
@@ -111,7 +115,9 @@ export class Gouttes {
       const angle = Math.random() * Math.PI * 2;
       const ecart = Math.random() * 1.6 * force;
       g.x = x;
-      g.y = y;
+      // (`y` est compté depuis la surface de l'eau à cet endroit : la mer, ou le lac du cratère.)
+      g.niveau = niveauEau(x, z);
+      g.y = y + g.niveau;
       g.z = z;
       g.vx = Math.cos(angle) * ecart + elanX;
       g.vz = Math.sin(angle) * ecart + elanZ;
@@ -128,7 +134,7 @@ export class Gouttes {
       g.x += g.vx * dt;
       g.y += g.vy * dt;
       g.z += g.vz * dt;
-      if (g.y < -0.05) {
+      if (g.y < g.niveau - 0.05) {
         g.active = false;
         this.maillage.setMatrixAt(i, CACHE);
       } else {
@@ -203,7 +209,7 @@ export class Sillage {
         return;
       }
       const taille = r.taille * (0.5 + p * 2.2);
-      _matrice.compose(_position.set(r.x, 0.06, r.z), _rotation, _echelle.set(taille, 1, taille));
+      _matrice.compose(_position.set(r.x, 0.06 + niveauEau(r.x, r.z), r.z), _rotation, _echelle.set(taille, 1, taille));
       this.maillage.setMatrixAt(i, _matrice);
       this.maillage.setColorAt(i, _couleur.setScalar(0.3 * (1 - p) * (1 - p)));
     });
@@ -374,7 +380,7 @@ export class Vagues {
       _rotation.setFromAxisAngle(_haut, c.angle);
       // La vague se lève vite, puis s'étale et s'aplatit en s'éloignant.
       const hauteur = (0.1 + 0.14 * c.force) * Math.min(1, p * 7) * (1 - p) ** 0.8;
-      _matrice.compose(_position.set(c.x, 0.02, c.z), _rotation, _echelle.set(c.taille * (1 + 1.9 * p), hauteur, 0.55 + 0.55 * p));
+      _matrice.compose(_position.set(c.x, 0.02 + niveauEau(c.x, c.z), c.z), _rotation, _echelle.set(c.taille * (1 + 1.9 * p), hauteur, 0.55 + 0.55 * p));
       this.maillage.setMatrixAt(i, _matrice);
       this.maillage.setColorAt(i, _couleur.setScalar(0.3 * c.force * Math.min(1, p * 9) * (1 - p) ** 2.2));
       this.relief.setMatrixAt(i, _matrice);
@@ -435,7 +441,7 @@ export class Rides {
         return;
       }
       const taille = r.taille * (0.25 + p * 1.6);
-      _matrice.compose(_position.set(r.x, 0.05, r.z), _rotation, _echelle.set(taille, 1, taille));
+      _matrice.compose(_position.set(r.x, 0.05 + niveauEau(r.x, r.z), r.z), _rotation, _echelle.set(taille, 1, taille));
       this.maillage.setMatrixAt(i, _matrice);
       this.maillage.setColorAt(i, _couleur.setScalar(0.22 * (1 - p) * (1 - p)));
     });

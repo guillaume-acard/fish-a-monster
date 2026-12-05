@@ -1,11 +1,11 @@
 // Le personnage : modèle détaillé, déplacements à pied et caméra à la troisième personne.
 import * as THREE from 'three';
 import type { Entrees } from './input';
-import { assembler, boite, boule, cylindre, fusionner, marquer, piece, teinter } from './outils3d';
+import { MAT_PEINT_DOUBLE, assembler, boite, boule, cylindre, fusionner, marquer, piece, teinter } from './outils3d';
 import { aspectCanne, materiauCanne, materiauLiege } from './rodmodel';
 import { MATIERE, materiauPersonnage } from './shaders';
 import { piecesDuVisage } from './textures';
-import { OBSTACLES, estMarchable, hauteurSol, hauteurTerrain } from './world';
+import { OBSTACLES, estMarchable, hauteurSol, hauteurTerrain, niveauEau } from './world';
 
 export interface Personnage {
   groupe: THREE.Group;
@@ -72,9 +72,65 @@ export interface Tenue {
   jupe?: number;
   lunettes?: boolean;
   moustache?: number;
+  /** Couleur des yeux (sinon, elle est tirée de l'allure du personnage : chacun a la sienne). */
+  yeux?: CouleurYeux;
 }
 
+export type CouleurYeux = 'marron' | 'noisette' | 'noir' | 'bleu' | 'vert' | 'gris';
+
 const CALOTTE = new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.55);
+
+/**
+ * La chevelure : une coque posée sur le crâne, mais dont le bord suit une vraie lisière — une frange sur le front,
+ * les tempes, la patte devant l'oreille, le tour de l'oreille, puis la nuque — au lieu d'une calotte coupée droit.
+ * Le bord est effilé en mèches et la surface ondule un peu : ce n'est plus un casque.
+ */
+const GEO_CHEVEUX = (() => {
+  const geo = new THREE.SphereGeometry(1, 72, 40);
+  const pos = geo.attributes.position;
+  const lisse = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  /** Hauteur de la lisière selon l'angle autour de la tête (0 : de face ; π : la nuque). */
+  const reperes: [angle: number, hauteur: number][] = [[0, 0.4], [0.7, 0.38], [0.98, 0.24], [1.2, 0.0], [1.4, 0.12], [1.75, 0.1], [2.1, -0.26], [Math.PI, -0.52]];
+  const lisiere = (az: number) => {
+    const a = Math.abs(az);
+    let h = reperes[reperes.length - 1][1];
+    for (let k = 0; k < reperes.length - 1; k++) {
+      if (a <= reperes[k + 1][0]) {
+        h = reperes[k][1] + (reperes[k + 1][1] - reperes[k][1]) * lisse(reperes[k][0], reperes[k + 1][0], a);
+        break;
+      }
+    }
+    // Des mèches : le bord n'est pas tiré au cordeau (et pas tout à fait pareil à gauche et à droite).
+    return h + 0.035 * Math.sin(az * 9 + 0.7) + 0.022 * Math.sin(az * 23 + 2) + 0.012 * Math.sin(az * 47);
+  };
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const az = Math.atan2(x, z);
+    const bord = lisiere(az);
+    if (y < bord) {
+      // Sous la lisière : tout est ramené sur le bord, rentré vers le crâne (la coque se referme sur la peau).
+      y = bord;
+      const r = Math.sqrt(Math.max(0.02, 1 - y * y)) * 0.93;
+      x = Math.sin(az) * r;
+      z = Math.cos(az) * r;
+    } else {
+      // Au-dessus : l'épaisseur vient vite, et la surface ondule en mèches qui partent du sommet du crâne.
+      const epais = 1 + 0.045 * lisse(bord, bord + 0.22, y);
+      const meches = 1 + (0.012 * Math.sin(az * 31 + y * 4) + 0.008 * Math.sin(az * 13 - y * 7)) * lisse(0.95, 0.5, y);
+      x *= epais * meches;
+      z *= epais * meches;
+      y *= 1 + 0.02 * lisse(bord, bord + 0.3, y);
+    }
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+})();
 
 /** Tête modelée à partir d'une sphère fine : on creuse, on aplatit et on bombe pour dessiner un visage. */
 const GEO_TETE = (() => {
@@ -171,17 +227,134 @@ const GEO_VISAGE = (() => {
 const TAILLE_TETE: [number, number, number] = [0.2, 0.25, 0.215];
 
 /** Un matériau de visage par couleur de sourcils (les passants se partagent les mêmes). */
-const materiauxVisage = new Map<number, THREE.MeshStandardMaterial>();
+const materiauxVisage = new Map<string, THREE.MeshStandardMaterial>();
+
+/** Ce qui distingue un visage d'un autre. */
+interface Traits {
+  sourcils: number;
+  yeux: CouleurYeux;
+  /** Rides du front, pattes d'oie et sillons : les visages aux cheveux gris. */
+  rides: boolean;
+  /** Taches de rousseur sur le nez et les pommettes. */
+  taches: boolean;
+  /** Une barbe de quelques jours, de cette couleur (ou null). */
+  barbe: number | null;
+  /** Paupières plus ou moins lourdes (0 ou 1). */
+  paupieres: number;
+}
+
+/** Les traits d'un personnage : choisis dans sa tenue, ou tirés de son allure (toujours les mêmes pour le même personnage). */
+function traitsDe(tenue: Tenue, sourcils: number): Traits {
+  const peau = new THREE.Color(tenue.peau).getHSL({ h: 0, s: 0, l: 0 });
+  const poil = new THREE.Color(sourcils).getHSL({ h: 0, s: 0, l: 0 });
+  const graine = ((tenue.peau % 9973) * 31 + (sourcils % 9967) * 17 + (tenue.haut % 9949) * 13 + (tenue.bas % 997)) >>> 0;
+  const clairs: CouleurYeux[] = ['marron', 'bleu', 'noisette', 'vert', 'marron', 'gris', 'noisette'];
+  const fonces: CouleurYeux[] = ['marron', 'noir', 'marron'];
+  const gris = poil.s < 0.12 && poil.l > 0.4;
+  return {
+    sourcils,
+    yeux: tenue.yeux ?? (peau.l < 0.6 ? fonces[graine % fonces.length] : clairs[graine % clairs.length]),
+    rides: gris,
+    taches: !gris && peau.l > 0.7 && poil.l > 0.22 && poil.s > 0.35 && graine % 3 === 0,
+    barbe: tenue.moustache ?? null,
+    paupieres: gris ? 1 : (graine >> 3) % 2,
+  };
+}
+
+/** Les réglages d'image qui changent la couleur de l'iris (l'œil peint est marron). */
+const TEINTES_IRIS: Record<CouleurYeux, string> = {
+  marron: '',
+  noisette: 'hue-rotate(14deg) saturate(0.85) brightness(1.15)',
+  noir: 'saturate(0.55) brightness(0.5)',
+  bleu: 'hue-rotate(178deg) saturate(0.7) brightness(1.08)',
+  vert: 'hue-rotate(58deg) saturate(0.65) brightness(1.02)',
+  gris: 'hue-rotate(180deg) saturate(0.22) brightness(1.1)',
+};
+
+/**
+ * L'œil d'un personnage, à partir de l'œil peint (grand ouvert, marron) : on teinte l'iris, puis la paupière du
+ * haut descend dessus — un œil dont on voit tout l'iris a l'air écarquillé. Le bord de la paupière porte les cils,
+ * et jette une ombre sur le globe.
+ */
+function peindreOeil(image: HTMLImageElement, traits: Traits): HTMLCanvasElement {
+  const L = image.width;
+  const H = image.height;
+  const toile = document.createElement('canvas');
+  toile.width = L;
+  toile.height = H;
+  const c = toile.getContext('2d')!;
+  c.drawImage(image, 0, 0);
+  const teinte = TEINTES_IRIS[traits.yeux];
+  if (teinte) {
+    const iris = document.createElement('canvas');
+    iris.width = L;
+    iris.height = H;
+    const ci = iris.getContext('2d')!;
+    ci.filter = teinte;
+    ci.drawImage(image, 0, 0);
+    ci.filter = 'none';
+    // (On ne garde que le disque de l'iris, au bord fondu : le blanc, le coin rose et les cils gardent leur couleur.)
+    ci.globalCompositeOperation = 'destination-in';
+    const g = ci.createRadialGradient(L * 0.5, H * 0.485, 0, L * 0.5, H * 0.485, L * 0.215);
+    g.addColorStop(0, 'rgba(0,0,0,1)');
+    g.addColorStop(0.88, 'rgba(0,0,0,1)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ci.fillStyle = g;
+    ci.fillRect(0, 0, L, H);
+    c.drawImage(iris, 0, 0);
+  }
+  // La paupière : une courbe du coin intérieur au coin extérieur, plus ou moins basse.
+  const haut = H * (traits.paupieres ? -0.02 : -0.13);
+  const courbe = () => {
+    c.beginPath();
+    c.moveTo(-L * 0.02, H * 0.7);
+    c.quadraticCurveTo(L * 0.47, haut, L * 1.02, H * 0.6);
+  };
+  // Son ombre sur le globe (seulement là où il y a de l'œil).
+  c.globalCompositeOperation = 'source-atop';
+  c.lineCap = 'round';
+  c.strokeStyle = 'rgba(50, 26, 20, 0.3)';
+  c.lineWidth = H * 0.2;
+  courbe();
+  c.stroke();
+  // Tout ce qui est au-dessus de la courbe disparaît : la peau de la paupière reprend sa place.
+  c.globalCompositeOperation = 'destination-out';
+  courbe();
+  c.lineTo(L * 1.02, -H);
+  c.lineTo(-L * 0.02, -H);
+  c.closePath();
+  c.fill();
+  // Le bord de la paupière et ses cils, plus fournis vers l'extérieur.
+  c.globalCompositeOperation = 'source-over';
+  c.strokeStyle = 'rgba(38, 22, 16, 0.92)';
+  c.lineWidth = H * 0.05;
+  courbe();
+  c.stroke();
+  c.lineWidth = H * 0.018;
+  for (let k = 0; k < 13; k++) {
+    const t = 0.34 + (k / 12) * 0.62;
+    // (Un point de la courbe, et un cil qui en part vers le haut et l'extérieur.)
+    const x = (1 - t) * (1 - t) * (-L * 0.02) + 2 * t * (1 - t) * (L * 0.47) + t * t * (L * 1.02);
+    const y = (1 - t) * (1 - t) * (H * 0.7) + 2 * t * (1 - t) * haut + t * t * (H * 0.6);
+    c.beginPath();
+    c.moveTo(x, y);
+    c.lineTo(x + L * (0.012 + 0.03 * t), y - H * (0.075 + 0.05 * t));
+    c.stroke();
+  }
+  return toile;
+}
 
 /**
  * Le visage peint : yeux, sourcils (de la couleur des cheveux), bouche et joues rosées, posés
  * sur une toile transparente à l'endroit exact des orbites et du menton sculptés dans la tête.
  * Renvoie null si les images ne sont pas chargées.
  */
-function materiauVisage(sourcils: number): THREE.MeshStandardMaterial | null {
+function materiauVisage(traits: Traits): THREE.MeshStandardMaterial | null {
   const pieces = piecesDuVisage();
   if (!pieces) return null;
-  const deja = materiauxVisage.get(sourcils);
+  const { sourcils } = traits;
+  const cle = JSON.stringify(traits);
+  const deja = materiauxVisage.get(cle);
   if (deja) return deja;
   const T = 1024;
   const toile = document.createElement('canvas');
@@ -233,17 +406,18 @@ function materiauVisage(sourcils: number): THREE.MeshStandardMaterial | null {
   tache(0, -0.53, 0.16, 0.045, OMBRE, 0.2);
   // Les yeux : l'image montre l'œil gauche du personnage (coin intérieur à gauche) ; l'autre est en miroir.
   // (Pas trop grands : de grands yeux ronds donnent tout de suite un air de poupée.)
-  poser(pieces.oeil, 0.38, 0.13, 0.36, false);
-  poser(pieces.oeil, -0.38, 0.13, 0.36, true);
+  const oeil = peindreOeil(pieces.oeil, traits);
+  poser(oeil, 0.365, 0.125, 0.315, false);
+  poser(oeil, -0.365, 0.125, 0.315, true);
   // Le pli de la paupière au-dessus de chaque œil, et un léger cerne dessous.
   ctx.lineCap = 'round';
   for (const s of [-1, 1]) {
     ctx.strokeStyle = `rgba(${OMBRE}, 0.4)`;
     ctx.lineWidth = T * 0.006;
     ctx.beginPath();
-    ctx.ellipse(X(s * 0.38), Y(0.115), 0.155 * T * 0.5, 0.085 * T * 0.5, 0, Math.PI * 1.13, Math.PI * 1.87);
+    ctx.ellipse(X(s * 0.365), Y(0.125), 0.15 * T * 0.5, 0.1 * T * 0.5, 0, Math.PI * 1.13, Math.PI * 1.87);
     ctx.stroke();
-    tache(s * 0.38, 0.035, 0.15, 0.035, OMBRE, 0.13);
+    tache(s * 0.365, 0.04, 0.15, 0.035, OMBRE, traits.rides ? 0.24 : 0.13);
   }
   // Les sourcils, teintés de la couleur des cheveux en gardant le dessin des poils.
   const sourcil = document.createElement('canvas');
@@ -262,6 +436,58 @@ function materiauVisage(sourcils: number): THREE.MeshStandardMaterial | null {
   // Les coins de la bouche, et la fossette au-dessus de la lèvre.
   for (const s of [-1, 1]) tache(s * 0.19, -0.415, 0.035, 0.03, OMBRE, 0.3);
   tache(0, -0.33, 0.03, 0.045, OMBRE, 0.14);
+  // Ce qui fait qu'un visage n'est pas celui du voisin.
+  let graine = (sourcils % 9973) + 7;
+  const hasard = () => {
+    graine = (graine * 16807) % 2147483647;
+    return graine / 2147483647;
+  };
+  /** Un pli de la peau : une courbe fine et sombre, de (x0, y0) à (x1, y1) en passant près de (cx, cy). */
+  const pli = (x0: number, y0: number, cx: number, cy: number, x1: number, y1: number, force: number, epaisseur = 0.004) => {
+    ctx.strokeStyle = `rgba(${OMBRE}, ${force})`;
+    ctx.lineWidth = T * epaisseur;
+    ctx.beginPath();
+    ctx.moveTo(X(x0), Y(y0));
+    ctx.quadraticCurveTo(X(cx), Y(cy), X(x1), Y(y1));
+    ctx.stroke();
+  };
+  if (traits.rides) {
+    // Le front, les pattes d'oie au coin des yeux, les sillons du nez à la bouche, les plis du menton.
+    pli(-0.34, 0.5, 0, 0.535, 0.34, 0.5, 0.26);
+    pli(-0.3, 0.6, 0, 0.63, 0.3, 0.6, 0.2);
+    pli(-0.2, 0.42, 0, 0.44, 0.2, 0.42, 0.16);
+    for (const s of [-1, 1]) {
+      for (const [dy, pente] of [[0.05, 0.05], [0, -0.01], [-0.05, -0.07]]) pli(s * 0.55, 0.125 + dy * 0.4, s * 0.6, 0.125 + dy, s * 0.66, 0.125 + dy + pente, 0.26, 0.0035);
+      pli(s * 0.15, -0.2, s * 0.27, -0.3, s * 0.27, -0.47, 0.3, 0.005);
+      pli(s * 0.24, -0.5, s * 0.27, -0.58, s * 0.2, -0.66, 0.16);
+      pli(s * 0.04, 0.3, s * 0.05, 0.36, s * 0.04, 0.42, 0.18, 0.0035);
+    }
+  }
+  if (traits.taches) {
+    for (let k = 0; k < 110; k++) {
+      const x = (hasard() * 2 - 1) * 0.6;
+      const y = -0.2 + (hasard() - 0.5) * 0.34 + 0.1 * Math.exp(-((x / 0.2) ** 2));
+      ctx.fillStyle = `rgba(150, 88, 52, ${0.18 + 0.22 * hasard()})`;
+      ctx.beginPath();
+      ctx.arc(X(x), Y(y), T * (0.0018 + 0.0022 * hasard()), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  if (traits.barbe !== null) {
+    // Une barbe de quelques jours : des milliers de petits poils sur les joues, la lèvre et le menton.
+    const poil = new THREE.Color(traits.barbe);
+    const rvb = `${Math.round(poil.r * 255)}, ${Math.round(poil.g * 255)}, ${Math.round(poil.b * 255)}`;
+    for (let k = 0; k < 5200; k++) {
+      const x = (hasard() * 2 - 1) * 0.78;
+      const y = -0.22 - hasard() * 0.72;
+      // (Pas sur les lèvres, et de moins en moins en remontant sur les joues.)
+      if (Math.abs(x) < 0.2 && y > -0.5 && y < -0.35) continue;
+      const haute = y > -0.34 && Math.abs(x) > 0.17;
+      if (haute && hasard() < 0.25 + 2.5 * (y + 0.34)) continue;
+      ctx.fillStyle = `rgba(${rvb}, ${0.2 + 0.25 * hasard()})`;
+      ctx.fillRect(X(x), Y(y), T * 0.0022, T * (0.003 + 0.003 * hasard()));
+    }
+  }
 
   const texture = new THREE.CanvasTexture(toile);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -274,7 +500,7 @@ function materiauVisage(sourcils: number): THREE.MeshStandardMaterial | null {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
-  materiauxVisage.set(sourcils, mat);
+  materiauxVisage.set(cle, mat);
   return mat;
 }
 
@@ -400,6 +626,89 @@ function assemblerPerso(pieces: THREE.BufferGeometry[]): THREE.Mesh {
   const m = new THREE.Mesh(fusionner(pieces), MAT_PERSONNAGE);
   m.castShadow = true;
   return m;
+}
+
+/**
+ * Ce que le pêcheur porte pour ranger ses prises : le seau (son origine est en haut de l'anse, là où la main la
+ * tient), le panier d'osier à la hanche avec sa bandoulière, ou le sac à dos étanche. Le panier et le sac sont
+ * dessinés dans le repère du buste. Renvoie null pour tout autre conteneur (les glacières restent à bord).
+ */
+export function creerSacPorte(id: string): THREE.Object3D | null {
+  if (id === 'seau') {
+    const R = 0.105;
+    const H = 0.19;
+    const seau = assembler(
+      [
+        // Le corps, ouvert en haut (on voit dedans), son fond, l'eau, le bourrelet du bord et les deux oreilles de l'anse.
+        piece(new THREE.CylinderGeometry(R, R * 0.8, H, 22, 1, true), 0x8ecae6, 0, -R - H / 2, 0),
+        cylindre(0x6fa9c4, R * 0.8, 0.008, 0, -R - H + 0.004, 0),
+        cylindre(0x2f6f8f, R * 0.9, 0.004, 0, -R - H * 0.45, 0),
+        piece(new THREE.TorusGeometry(R, 0.006, 6, 24), 0x6fa9c4, 0, -R, 0, Math.PI / 2),
+        boite(0x8d8f94, 0.012, 0.03, 0.014, 0, -R - 0.012, R),
+        boite(0x8d8f94, 0.012, 0.03, 0.014, 0, -R - 0.012, -R),
+        // L'anse : un demi-cercle de fil de fer, avec sa poignée de bois au sommet.
+        piece(new THREE.TorusGeometry(R, 0.0045, 5, 20, Math.PI), 0x8d8f94, 0, -R, 0, 0, Math.PI / 2, 0),
+        cylindre(0xc9a26b, 0.012, 0.07, 0, 0, 0, Math.PI / 2),
+      ],
+      MAT_PEINT_DOUBLE,
+    );
+    seau.castShadow = true;
+    return seau;
+  }
+  const p: THREE.BufferGeometry[] = [];
+  const en = (matiere: number, ...pieces: THREE.BufferGeometry[]) => {
+    for (const g of pieces) p.push(marquer(g, matiere));
+  };
+  const cuir = 0x6b4423;
+  if (id === 'panier') {
+    // Le panier de pêche en osier : ventru, un couvercle bombé avec sa fente pour glisser le poisson,
+    // deux cerclages plus sombres et une patte de cuir qui le ferme.
+    const osier = 0xc9a164;
+    const fonce = 0x9a7340;
+    const panier: THREE.BufferGeometry[] = [];
+    const dans = (matiere: number, ...pieces: THREE.BufferGeometry[]) => {
+      for (const g of pieces) panier.push(marquer(g, matiere));
+    };
+    dans(MATIERE.paille, volume(osier, [[0, 0.085, 0.052], [0.03, 0.102, 0.064], [0.12, 0.108, 0.068], [0.155, 0.102, 0.064]], 3, 18));
+    dans(MATIERE.paille, volume(fonce, [[0.15, 0.106, 0.068], [0.168, 0.1, 0.063], [0.184, 0.07, 0.042]], 3, 18));
+    dans(MATIERE.paille, volume(fonce, [[0.022, 0.103, 0.065], [0.034, 0.106, 0.067]], 3, 18), volume(fonce, [[0.105, 0.11, 0.07], [0.117, 0.11, 0.07]], 3, 18));
+    panier.push(boite(0x2a2018, 0.07, 0.006, 0.03, 0.02, 0.186, 0));
+    dans(MATIERE.cuir, boite(cuir, 0.03, 0.075, 0.008, 0, 0.13, 0.07), boite(cuir, 0.03, 0.008, 0.05, 0, 0.176, 0.045));
+    panier.push(boite(0xd9a441, 0.02, 0.02, 0.006, 0, 0.108, 0.076));
+    // Les deux attaches de la bandoulière, sur les côtés.
+    dans(MATIERE.cuir, boite(cuir, 0.012, 0.05, 0.03, 0.108, 0.13, 0), boite(cuir, 0.012, 0.05, 0.03, -0.108, 0.13, 0));
+    const m = assemblerPerso(panier);
+    // À la hanche gauche, un peu en arrière : les bras passent devant sans le toucher.
+    m.position.set(-0.15, 0.845, -0.115);
+    m.rotation.y = Math.PI + 0.55;
+    // La bandoulière : de l'épaule droite à la hanche gauche, devant et derrière.
+    en(MATIERE.cuir, boite(cuir, 0.03, 0.56, 0.012, 0.01, 1.27, 0.137, 0, 0, -0.62), boite(cuir, 0.03, 0.6, 0.012, 0.0, 1.26, -0.128, 0, 0, -0.6));
+    const g = new THREE.Group();
+    g.add(m, assemblerPerso(p));
+    return g;
+  }
+  if (id === 'sac') {
+    // Le sac à dos étanche : un grand sac de toile enroulé en haut, une poche devant, des sangles et leurs boucles.
+    const toile = 0x2c5f7a;
+    const sombre = 0x1f4558;
+    const jaune = 0xf4c20d;
+    en(MATIERE.toile, volume(toile, [[1.0, 0.115, 0.06, -0.19], [1.04, 0.135, 0.078, -0.2], [1.3, 0.14, 0.082, -0.205], [1.42, 0.13, 0.074, -0.2], [1.455, 0.11, 0.055, -0.195]], 3.2, 20, [0.03, 0]));
+    // Le haut enroulé (un boudin) et la poche.
+    en(MATIERE.toile, piece(new THREE.CapsuleGeometry(0.04, 0.2, 6, 14), sombre, 0, 1.47, -0.195, 0, 0, Math.PI / 2));
+    en(MATIERE.toile, volume(sombre, [[1.06, 0.095, 0.03, -0.275], [1.09, 0.1, 0.036, -0.28], [1.2, 0.1, 0.034, -0.282], [1.22, 0.095, 0.026, -0.28]], 3, 16));
+    p.push(boite(jaune, 0.19, 0.012, 0.01, 0, 1.225, -0.305), boite(jaune, 0.02, 0.2, 0.008, 0.09, 1.34, -0.286), boite(jaune, 0.02, 0.2, 0.008, -0.09, 1.34, -0.286));
+    p.push(boite(0x1b1b1b, 0.03, 0.02, 0.012, 0.09, 1.245, -0.29), boite(0x1b1b1b, 0.03, 0.02, 0.012, -0.09, 1.245, -0.29));
+    // Les bretelles : par-dessus les épaules et le long de la poitrine, jusque sous les bras, et la sangle de poitrine.
+    for (const s of [-1, 1]) {
+      en(MATIERE.cuir, boite(sombre, 0.04, 0.3, 0.012, s * 0.115, 1.33, 0.134, 0.06, 0, s * 0.06));
+      en(MATIERE.cuir, boite(sombre, 0.04, 0.012, 0.24, s * 0.118, 1.482, 0.0, -0.12));
+      en(MATIERE.cuir, boite(sombre, 0.04, 0.1, 0.012, s * 0.12, 1.44, -0.115, -0.3));
+      p.push(boite(0x1b1b1b, 0.046, 0.02, 0.016, s * 0.123, 1.2, 0.136));
+    }
+    en(MATIERE.cuir, boite(sombre, 0.21, 0.018, 0.01, 0, 1.36, 0.14));
+    return assemblerPerso(p);
+  }
+  return null;
 }
 
 /** La pelle du chercheur de trésor : un manche de bois, une poignée en T et un fer bombé. (L'origine est là où la main la tient.) */
@@ -651,7 +960,7 @@ export function creerPersonnage(tenue: Tenue): Personnage {
   const cheveuxTeinte = tenue.cheveux ?? 0x4a3424;
   const peauSombre = new THREE.Color(peau).multiplyScalar(0.8).getHex();
   en(MATIERE.peau, piece(GEO_TETE, peau, 0, 1.8, 0, 0, 0, 0, ...TAILLE_TETE));
-  const matVisage = materiauVisage(cheveuxTeinte);
+  const matVisage = materiauVisage(traitsDe(tenue, cheveuxTeinte));
   if (matVisage) {
     const visage = new THREE.Mesh(GEO_VISAGE, matVisage);
     visage.position.set(0, 1.8, 0);
@@ -671,8 +980,6 @@ export function creerPersonnage(tenue: Tenue): Personnage {
       boule(peauSombre, 0.026, s * 0.194, 1.8, -0.006, 0.3, 0.8, 0.6),
       boule(peau, 0.014, s * 0.188, 1.762, -0.004, 0.6, 1, 0.8),
     );
-    // Pattes de cheveux devant les oreilles.
-    if (tenue.cheveux !== undefined) en(MATIERE.cheveux, boite(tenue.cheveux, 0.02, 0.09, 0.06, s * 0.18, 1.81, 0.035));
     if (matVisage) continue;
     en(MATIERE.peau, boule(0xf2a59a, 0.04, s * 0.1, 1.742, 0.163, 1, 0.6, 0.4));
     // Œil : blanc, iris, pupille, petit reflet, paupière.
@@ -697,7 +1004,7 @@ export function creerPersonnage(tenue: Tenue): Personnage {
     for (const s of [-1, 1]) p.push(boite(0x222222, 0.008, 0.008, 0.2, s * 0.15, 1.837, 0.1, 0, s * 0.22, 0));
   }
   if (tenue.cheveux !== undefined) {
-    en(MATIERE.cheveux, piece(CALOTTE, tenue.cheveux, 0, 1.835, -0.02, matVisage ? -0.42 : -0.25, 0, 0, 0.2, 0.266, 0.232));
+    en(MATIERE.cheveux, piece(GEO_CHEVEUX, tenue.cheveux, 0, 1.835, -0.016, 0, 0, 0, 0.198, 0.262, 0.23));
     if (tenue.jupe !== undefined) en(MATIERE.cheveux, boule(tenue.cheveux, 0.1, 0, 1.78, -0.26), boule(tenue.cheveux, 0.08, 0, 1.62, -0.28));
   }
   tete.add(assemblerPerso(p));
@@ -1032,6 +1339,10 @@ export class Joueur {
   private chocZ = 0;
   private canneDos: THREE.Group;
   private canneMain: THREE.Group;
+  /** L'étui de cuir qui tient la canne dans le dos. */
+  private etui: THREE.Mesh;
+  /** La tenue portée (voir `habiller`). */
+  private tenue: Tenue;
   private chapeau: THREE.Mesh | null = null;
   /** Le geste en cours pour sortir ou ranger la canne (t va de 0 à 1 ; la canne change de place à mi-course). */
   private geste: { t: number; fait: boolean } | null = null;
@@ -1042,7 +1353,7 @@ export class Joueur {
 
   /** `tenue` : ce qui change par rapport à la tenue du joueur (multijoueur : chaque pêcheur a ses couleurs). */
   constructor(scene: THREE.Scene, tenue: Partial<Tenue> = {}) {
-    this.perso = creerPersonnage({
+    this.tenue = {
       peau: 0xf2c9a0,
       haut: 0xd9534a,
       motif: 'carreaux',
@@ -1051,7 +1362,8 @@ export class Joueur {
       chaussures: 0x8a5a2b,
       gilet: 0x7a8450,
       ...tenue,
-    });
+    };
+    this.perso = creerPersonnage(this.tenue);
     scene.add(this.perso.groupe);
     this.definirChapeau('paille');
 
@@ -1082,6 +1394,7 @@ export class Joueur {
     etui.position.copy(this.canneDos.position);
     etui.rotation.z = 0.6;
     this.perso.dos.add(etui);
+    this.etui = etui;
 
     // La même canne tenue dans la main droite.
     const main = modeleCanne();
@@ -1289,6 +1602,86 @@ export class Joueur {
     if (this.pelle) this.pelle.visible = false;
     this.canneMain.visible = this.canneSortie;
     this.poser(this.x, this.y, this.z, this.angle);
+  }
+
+  private cleTenue = '';
+
+  /**
+   * Change d'habits (achetés chez le tailleur) : on retaille le personnage à ces couleurs, puis on lui remet
+   * tout ce qu'il portait (canne, chapeau, lunettes, sac). `change` : ce qui diffère de sa tenue actuelle.
+   */
+  habiller(change: Partial<Tenue>): void {
+    const cle = JSON.stringify(change, (_, v) => (v === undefined ? null : v));
+    if (cle === this.cleTenue) return;
+    this.cleTenue = cle;
+    const tenue = { ...this.tenue, ...change };
+    for (const k of Object.keys(change) as (keyof Tenue)[]) if (change[k] === undefined) delete tenue[k];
+    this.tenue = tenue;
+    const ancien = this.perso;
+    const neuf = creerPersonnage(tenue);
+    neuf.groupe.position.copy(ancien.groupe.position);
+    neuf.groupe.quaternion.copy(ancien.groupe.quaternion);
+    neuf.groupe.scale.copy(ancien.groupe.scale);
+    neuf.groupe.visible = ancien.groupe.visible;
+    ancien.groupe.parent?.add(neuf.groupe);
+    ancien.groupe.parent?.remove(ancien.groupe);
+    this.perso = neuf;
+    neuf.dos.add(this.canneDos, this.etui);
+    neuf.coudeD.add(this.canneMain);
+    if (this.chapeau) neuf.tete.add(this.chapeau);
+    if (this.lunettes) neuf.tete.add(this.lunettes);
+    // (La pelle était accrochée à l'ancien corps : on en refera une au prochain trésor.)
+    this.pelle = null;
+    this.pelletee = null;
+    this.accrocherSac();
+    // L'ancien corps ne sert plus : on rend ses formes (sauf le visage, que tous les personnages se partagent).
+    ancien.groupe.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m.geometry !== GEO_VISAGE) m.geometry.dispose();
+    });
+  }
+
+  private sacPorte: THREE.Object3D | null = null;
+  private styleSac = '';
+
+  /** Montre ce qu'il porte pour ranger le poisson : le seau à la main, le panier à la hanche ou le sac sur le dos. */
+  definirSac(id: string): void {
+    if (id === this.styleSac) return;
+    this.styleSac = id;
+    this.sacPorte?.removeFromParent();
+    this.sacPorte = creerSacPorte(id);
+    this.accrocherSac();
+  }
+
+  private accrocherSac(): void {
+    const sac = this.sacPorte;
+    if (sac) {
+      if (this.styleSac === 'seau') {
+        // (Dans la main gauche : la droite tient la canne.)
+        this.perso.coudeG.add(sac);
+        sac.position.set(0.004, -0.325, 0);
+        sac.visible = false;
+      } else this.perso.dos.add(sac);
+    }
+    // Avec un sac sur le dos, la canne se glisse par-dessus, sanglée au sac.
+    const z = this.styleSac === 'sac' ? -0.31 : -0.172;
+    this.canneDos.position.z = z;
+    this.etui.position.z = z;
+  }
+
+  /**
+   * À pied, il porte son seau à bout de bras : le bras gauche reste le long du corps, un peu écarté, et le seau
+   * pend à la verticale quoi que fasse le bras. (Partout ailleurs — en bateau, au hamac — le seau est posé : `poser` le cache.)
+   */
+  private porterSeau(): void {
+    if (this.styleSac !== 'seau' || !this.sacPorte) return;
+    const p = this.perso;
+    p.brasG.rotation.x *= 0.3;
+    p.brasG.rotation.z = -0.21;
+    p.coudeG.rotation.x = -0.1;
+    poserMain(p.mainG, 0.95);
+    this.sacPorte.visible = true;
+    this.sacPorte.quaternion.copy(p.brasG.quaternion).multiply(p.coudeG.quaternion).invert();
   }
 
   private lunettes: THREE.Mesh | null = null;
@@ -1560,6 +1953,7 @@ export class Joueur {
       this.perso.coudeD.rotation.x = -0.7;
       poserMain(this.perso.mainD, 0.95);
     }
+    this.porterSeau();
     this.appliquer();
     vaciller(this.perso, this.angle, this.chocX, this.chocZ, this.choc, this.temps);
   }
@@ -1583,7 +1977,58 @@ export class Joueur {
     this.vitesseY = 0;
     this.auSol = true;
     animerMarche(this.perso, 0, 0);
+    if (this.styleSac === 'seau' && this.sacPorte) this.sacPorte.visible = false;
     this.appliquer();
+  }
+
+  /**
+   * Sur une échelle de corde posée contre une pente (`pente` : son inclinaison, en radians) : face à la paroi,
+   * couché le long d'elle, il monte une main puis l'autre, un pied puis l'autre (`phase` avance avec lui).
+   */
+  grimper(x: number, y: number, z: number, angle: number, pente: number, phase: number): void {
+    this.poser(x, y, z, angle);
+    const p = this.perso;
+    const s = Math.sin(phase);
+    p.brasG.rotation.set(-2.25 - 0.55 * s, 0, -0.12);
+    p.brasD.rotation.set(-2.25 + 0.55 * s, 0, 0.12);
+    p.coudeG.rotation.x = -0.55 + 0.45 * s;
+    p.coudeD.rotation.x = -0.55 - 0.45 * s;
+    p.jambeG.rotation.x = -0.75 + 0.55 * s;
+    p.jambeD.rotation.x = -0.75 - 0.55 * s;
+    p.genouG.rotation.x = 1.05 - 0.55 * s;
+    p.genouD.rotation.x = 1.05 + 0.55 * s;
+    poserMain(p.mainG, 0.95);
+    poserMain(p.mainD, 0.95);
+    p.cou.rotation.x = -0.35;
+    // (Debout, il est vertical ; sur l'échelle, il se couche vers la paroi d'autant plus qu'elle est peu raide.)
+    p.groupe.rotation.set(Math.max(0, Math.PI / 2 - pente) * 0.82, angle, 0.04 * s, 'YXZ');
+  }
+
+  /**
+   * Il pose une échelle de corde : il prend son élan, lance le rouleau à bout de bras, puis file la corde main
+   * après main pendant qu'elle se déroule. `k` va de 0 à 1.
+   */
+  lancerCorde(x: number, y: number, z: number, angle: number, k: number): void {
+    this.poser(x, y, z, angle);
+    const p = this.perso;
+    const doux = (v: number) => {
+      const t = Math.min(1, Math.max(0, v));
+      return t * t * (3 - 2 * t);
+    };
+    const arme = doux(k / 0.16) * (1 - doux((k - 0.16) / 0.07));
+    const lance = doux((k - 0.16) / 0.07) * (1 - doux((k - 0.3) / 0.1));
+    const file = doux((k - 0.3) / 0.1) * (1 - doux((k - 0.92) / 0.08));
+    const main = Math.sin(k * 46);
+    p.brasD.rotation.set(1.0 * arme - 2.7 * lance - (1.35 + 0.5 * main) * file, 0, 0.15);
+    p.coudeD.rotation.x = -0.9 * arme - 0.15 * lance - (0.6 - 0.35 * main) * file;
+    p.brasG.rotation.set(-0.5 * arme - 1.2 * lance - (1.35 - 0.5 * main) * file, 0, -0.15);
+    p.coudeG.rotation.x = -0.5 * arme - (0.6 + 0.35 * main) * file;
+    p.jambeD.rotation.x = 0.35 * arme - 0.3 * lance;
+    p.jambeG.rotation.x = -0.25 * arme + 0.25 * lance;
+    p.cou.rotation.x = -0.3 * (lance + file);
+    poserMain(p.mainG, 0.9);
+    poserMain(p.mainD, lance > 0.5 ? 0.1 : 0.9);
+    p.groupe.rotation.set(-0.28 * arme + 0.3 * lance + 0.06 * file, angle, 0, 'YXZ');
   }
 
   /**
@@ -1648,9 +2093,14 @@ export class Joueur {
     phase: number,
     braquage: number,
     poignees: THREE.Vector3[] = [],
+    assiette?: THREE.Quaternion,
   ): void {
     this.poser(x, y, z, angle);
     const p = this.perso;
+    /** Le pilote penche avec le bateau (`assiette`), avant que ses mains n'aillent chercher les rames. */
+    const pencher = () => {
+      if (assiette) p.groupe.quaternion.premultiply(assiette);
+    };
     if (poste === 'pagaie') {
       // Assis au fond du kayak, face à la marche, jambes allongées : le buste pivote un peu à chaque coup de
       // pagaie, du côté de la pelle qui plonge, et les deux mains suivent le manche.
@@ -1658,6 +2108,7 @@ export class Joueur {
       const penche = 0.1;
       p.groupe.rotation.set(penche, angle - 0.16 * Math.cos(phase), -0.05 * cote, 'YXZ');
       p.groupe.position.set(x - Math.sin(angle) * TAILLE * Math.sin(penche), y + TAILLE * (1 - Math.cos(penche)), z - Math.cos(angle) * TAILLE * Math.sin(penche));
+      pencher();
       p.jambeG.rotation.x = p.jambeD.rotation.x = -1.5 - penche;
       p.genouG.rotation.x = p.genouD.rotation.x = 0.28;
       if (poignees.length >= 2) {
@@ -1677,6 +2128,7 @@ export class Joueur {
       const penche = 0.14 - 0.2 * tire;
       p.groupe.rotation.set(penche, angle, 0, 'YXZ');
       p.groupe.position.set(x - Math.sin(angle) * TAILLE * Math.sin(penche), y + TAILLE * (1 - Math.cos(penche)), z - Math.cos(angle) * TAILLE * Math.sin(penche));
+      pencher();
       p.jambeG.rotation.x = p.jambeD.rotation.x = -1.5 - penche - 0.04 * tire;
       p.genouG.rotation.x = p.genouD.rotation.x = 1.0 + 0.12 * tire;
       if (poignees.length >= 2) {
@@ -1695,6 +2147,7 @@ export class Joueur {
       }
     } else {
       // Debout, les deux mains sur la roue : elles accompagnent le mouvement quand on vire.
+      pencher();
       p.brasG.rotation.x = -1.15 - braquage * 0.3;
       p.brasD.rotation.x = -1.15 + braquage * 0.3;
       p.coudeG.rotation.x = p.coudeD.rotation.x = -0.45;
@@ -1726,6 +2179,7 @@ export class Joueur {
       this.perso.coudeD.rotation.x = -0.7;
       poserMain(this.perso.mainD, 0.95);
     }
+    this.porterSeau();
   }
 
   /** Multijoueur : un autre joueur en train de pêcher, canne tendue vers l'eau (`combat` de 0 à 1 : il la lève et elle tremble). */
@@ -1757,7 +2211,7 @@ export class Joueur {
     const px = cx - ax * distance;
     let py = cy - ay * distance;
     const pz = cz - az * distance;
-    const plancher = Math.max(hauteurTerrain(px, pz), 0) + 0.5;
+    const plancher = Math.max(hauteurTerrain(px, pz), niveauEau(px, pz)) + 0.5;
     if (py < plancher) py = plancher;
     camera.position.set(px, py, pz);
     camera.rotation.set(this.tangage, this.lacet, 0, 'YXZ');

@@ -254,10 +254,11 @@ body {
   color: #ffd166;
 }
 
+/* (Une marge tout autour : sans elle, le liseré des cartes était rogné sur les côtés par la zone qui défile.) */
 .panneau .defilant {
   overflow-y: auto;
   flex: 1;
-  padding-right: 6px;
+  padding: 3px 8px 3px 3px;
 }
 
 #prise {
@@ -2101,6 +2102,13 @@ button.danger {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.seau-note {
+  margin-top: 4px;
+  font-size: 12px;
+  opacity: 0.85;
+  text-align: right;
 }
 
 .seau-icone {
@@ -4093,3 +4101,33 @@ body.mode-photo #indice {
 .tirage.grand .nom { font-size: 20px; }
 .tirage.grand .detail { font-size: 14px; }
 .tirage.grand .image span { font-size: 120px; }
+
+/* ---------- Les icônes du jeu (voir icones.ts) : elles prennent la place des émojis, à la taille du texte ---------- */
+
+.ico {
+  position: relative;
+  display: inline-block;
+  width: 1.2em;
+  height: 1.2em;
+  vertical-align: -0.24em;
+  line-height: 1;
+  -webkit-text-stroke: 0;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.25));
+}
+
+.ico svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* (L'émoji d'origine reste dans la page, sans place ni dessin : le texte, lui, n'a pas changé.) */
+.ico-t {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  font-size: 0;
+}

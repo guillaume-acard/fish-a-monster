@@ -1,6 +1,7 @@
 // Les effets de shader : la mer, le ciel, le vent dans les plantes, le sable et les reflets sous l'eau.
 import * as THREE from 'three';
 import { GLSL_DISTANCE_ILE } from './ile';
+import { GLSL_HORS_CRATERE } from './grandeile';
 import { UNIFORMES_VENT } from './vent';
 import { COUCHE, ECHELLE_RAPPORT, GLSL_MATIERES, TEXTURE_MATIERES } from './textures';
 
@@ -158,6 +159,7 @@ const HOULE_TEMPETE = /* glsl */ `
  * vent, aux crêtes pointues et aux creux larges. (À garder identique à houleTempete() dans vent.ts.)
  */
 uniform float uTempete;
+${GLSL_HORS_CRATERE}
 /**
  * La force de la houle en ce point de la mer : celle de la tempête, et celle du large. Plus on s'éloigne de l'île,
  * plus la mer se creuse, même par beau temps ; et une tempête y est plus grosse encore. (Comme forceHoule() dans vent.ts.)
@@ -167,7 +169,7 @@ float partLarge(vec2 p) {
 }
 float forceHoule(vec2 p) {
   float large = partLarge(p);
-  return uTempete * (1.0 + 0.35 * large) + 0.4 * large;
+  return (uTempete * (1.0 + 0.35 * large) + 0.7 * large) * horsCratere(p);
 }
 float trainHoule(vec2 p, float t, float longueur, float ecart, float decalage) {
   vec2 dir = cos(ecart) * uVent + sin(ecart) * vec2(-uVent.y, uVent.x);
@@ -194,20 +196,22 @@ vec2 repereVent(vec2 p) {
 }
 /**
  * Les vaguelettes que le vent fait déferler. Chacune a sa vie : elle se forme, monte en avançant sous le vent,
- * s'écroule en un mouton d'écume, puis l'écume reste sur place et se défait. La mer est découpée en cases
- * (dans le repère du vent) ; chaque case porte au plus une vaguelette à la fois, à un endroit et un moment
- * tirés au sort, et il y en a d'autant plus que le vent est fort.
+ * s'écroule en un mouton d'écume, puis l'écume reste sur place et se défait.
+ * Pour qu'elles ne s'alignent pas comme des plants dans un champ, la mer est découpée deux fois en grandes cases
+ * (deux quadrillages de tailles différentes, un peu tournés l'un par rapport à l'autre). Chaque case porte au
+ * plus une vaguelette à la fois, n'importe où dans la case, à un moment tiré au sort ; les moutons viennent par
+ * paquets, là où passe une risée, et il y en a d'autant plus que le vent est fort.
  * Renvoie (hauteur de la bosse, écume, usure de l'écume), chacune de 0 à 1.
  */
-vec3 vagueMouton(vec2 p, float t) {
-  vec2 q = vec2(dot(p, uVent), dot(p, vec2(-uVent.y, uVent.x)));
-  float colonne = floor(q.x / 8.0);
+vec3 coucheMouton(vec2 q, float t, vec2 taille, float tirage) {
+  float colonne = floor(q.x / taille.x);
   // (Chaque colonne est décalée, pour qu'on ne voie pas de quadrillage.)
-  q.y += hash21(vec2(colonne, 3.7)) * 14.0;
-  vec2 cellule = vec2(colonne, floor(q.y / 14.0));
-  vec2 f = vec2(q.x - (colonne + 0.5) * 8.0, q.y - (cellule.y + 0.5) * 14.0);
+  q.y += hash21(vec2(colonne, 3.7 + tirage)) * taille.y;
+  vec2 cellule = vec2(colonne, floor(q.y / taille.y));
+  vec2 f = vec2(q.x - (colonne + 0.5) * taille.x, q.y - (cellule.y + 0.5) * taille.y);
+  cellule += tirage;
   // Sa vie dure quelques secondes ; à chaque nouvelle vie, tout est retiré au sort.
-  float duree = 4.5 + 3.5 * hash21(cellule + 1.3);
+  float duree = 4.0 + 5.0 * hash21(cellule + 1.3);
   float temps = t / duree + hash21(cellule + 7.9) * 10.0;
   float numero = floor(temps);
   float age = temps - numero;
@@ -216,16 +220,21 @@ vec3 vagueMouton(vec2 p, float t) {
   float r2 = hash21(graine + 8.7);
   float r3 = hash21(graine + 5.5);
   float r4 = hash21(graine + 12.9);
-  float actif = step(r3, smoothstep(0.1, 0.3, uForceVent) * mix(0.2, 0.9, uForceVent));
+  // Les risées : de grandes plaques de mer, qui dérivent sous le vent, où les vagues cassent bien plus qu'ailleurs.
+  float risee = bruit(q * vec2(0.011, 0.017) + vec2(-t * 0.02, tirage)) * 0.65 + bruit(q * vec2(0.033, 0.045) + vec2(-t * 0.035, 4.0 + tirage)) * 0.35;
+  float chance = smoothstep(0.1, 0.3, uForceVent) * mix(0.22, 1.0, uForceVent) * mix(0.3, 1.75, smoothstep(0.28, 0.72, risee));
+  float actif = step(r3, chance);
+  // Elle naît n'importe où dans sa case (en gardant la place de s'y étaler), grande ou petite.
+  float gabarit = mix(0.7, 1.25, r4 * r4);
+  vec2 centre = (vec2(r1, r2) - 0.5) * (taille - vec2(6.6, 11.2));
   // Elle avance sous le vent en montant, puis ralentit et s'arrête là où elle s'écroule.
-  vec2 centre = (vec2(r1, r2) - 0.5) * vec2(1.4, 3.0);
   centre.x += 2.2 * (smoothstep(0.0, 0.75, age) - 0.5);
-  vec2 d = (f - centre) / vec2(0.55 + 0.35 * r4, 1.5 + 1.1 * r1);
-  // Sa face avant est plus raide que son dos, et ses bouts traînent en arrière : un croissant.
+  vec2 d = (f - centre) / (vec2(0.55 + 0.35 * r4, 1.5 + 1.1 * r1) * gabarit);
+  // Sa face avant est plus raide que son dos, et ses bouts traînent en arrière : un croissant (plus ou moins de travers).
   if (d.x > 0.0) d.x *= 1.6;
-  d.x += 0.22 * d.y * d.y;
+  d.x += 0.22 * d.y * d.y + (r2 - 0.5) * 0.5 * d.y;
   float forme = max(0.0, 1.0 - dot(d, d) * 0.25);
-  forme *= forme * smoothstep(4.0, 3.4, abs(f.x)) * smoothstep(7.0, 6.2, abs(f.y));
+  forme *= forme * smoothstep(taille.x * 0.5, taille.x * 0.5 - 0.6, abs(f.x)) * smoothstep(taille.y * 0.5, taille.y * 0.5 - 0.8, abs(f.y));
   float monte = smoothstep(0.0, 0.4, age) * (1.0 - smoothstep(0.5, 0.9, age));
   // L'écume naît en un mince liseré le long de la crête quand la vague casse, puis s'élargit sur son dos.
   // (On renvoie un champ doux : c'est le bruit des bulles, côté couleur, qui en déchiquette le bord.)
@@ -233,6 +242,14 @@ vec3 vagueMouton(vec2 p, float t) {
   vec2 l = vec2(d.x / mix(0.16, 1.0, ouverture), d.y / mix(1.2, 1.75, ouverture));
   float ecume = max(0.0, 1.0 - dot(l, l)) * smoothstep(0.28, 0.36, age) * forme * 2.0 * actif;
   return vec3(forme * monte * actif, ecume, smoothstep(0.55, 1.0, age));
+}
+vec3 vagueMouton(vec2 p, float t) {
+  vec2 q = vec2(dot(p, uVent), dot(p, vec2(-uVent.y, uVent.x)));
+  vec3 a = coucheMouton(q, t, vec2(12.5, 21.0), 0.0);
+  // (Le second quadrillage : d'autres mesures, tourné d'une dizaine de degrés.)
+  vec3 b = coucheMouton(vec2(q.x * 0.982 - q.y * 0.191, q.x * 0.191 + q.y * 0.982) + vec2(31.7, 12.3), t, vec2(15.5, 27.0), 41.0);
+  // Là où deux vaguelettes se recouvrent, on garde la plus haute (et l'écume la plus fraîche).
+  return vec3(max(a.x, b.x), max(a.y, b.y), a.y >= b.y ? a.z : b.z);
 }
 ${HOULE_TEMPETE}
 float vagues(vec2 p, float t) {
@@ -310,7 +327,7 @@ export function materiauEau(rayonRivage: number): THREE.ShaderMaterial {
         float h = vagues(monde.xz, uTemps);
         // (Par vent fort, la mer se creuse.)
         // (Et au large aussi : les vagues y sont presque deux fois plus hautes qu'au bord.)
-        float ampleur = (0.34 + 0.26 * uForceVent) * (1.0 + 0.9 * partLarge(monde.xz)) * smoothstep(1.5, 16.0, bord) * exp(-loin * 0.011);
+        float ampleur = (0.34 + 0.26 * uForceVent) * (1.0 + 1.3 * partLarge(monde.xz)) * smoothstep(1.5, 16.0, bord) * exp(-loin * 0.011);
         monde.y += (h - 0.5) * ampleur;
         // Dans la tempête, la grosse houle soulève toute la mer (elle s'apaise seulement près du rivage).
         float houle = houleTempete(monde.xz, uTemps) * smoothstep(3.0, 28.0, bord) * exp(-loin * 0.0022);
@@ -600,9 +617,22 @@ export function materiauCiel(): THREE.ShaderMaterial {
         // Soleil : halo, lueur orangée quand il est bas, et disque.
         float jour = smoothstep(-0.12, 0.04, uSoleil.y);
         float s = max(dot(d, uSoleil), 0.0);
-        couleur += vec3(1.0, 0.6, 0.3) * pow(s, 6.0) * 0.4 * (1.0 - smoothstep(0.0, 0.35, uSoleil.y)) * jour;
+        // (Bas sur l'horizon, il rougit et paraît plus gros.)
+        float bas = 1.0 - smoothstep(0.0, 0.35, uSoleil.y);
+        vec3 teinteSoleil = mix(vec3(1.0, 0.97, 0.85), vec3(1.0, 0.62, 0.3), bas);
+        couleur += vec3(1.0, 0.6, 0.3) * pow(s, 6.0) * 0.4 * bas * jour;
         couleur += vec3(1.0, 0.85, 0.55) * (pow(s, 300.0) * 1.2 + pow(s, 18.0) * 0.22) * jour;
-        couleur += vec3(1.0, 0.97, 0.85) * smoothstep(0.9988, 0.9995, s) * 5.0 * jour;
+        // Il brille : une gerbe de rayons inégaux autour du disque, qui tournent et palpitent très lentement.
+        vec3 axeU = normalize(cross(uSoleil, vec3(0.0, 1.0, 0.0)) + vec3(0.0001, 0.0, 0.0));
+        vec3 axeV = cross(axeU, uSoleil);
+        vec2 autour = vec2(dot(d, axeU), dot(d, axeV));
+        float azimut = atan(autour.y, autour.x);
+        float rayons = 0.55 * pow(0.5 + 0.5 * cos(azimut * 8.0 + uTemps * 0.05), 6.0) + 0.45 * pow(0.5 + 0.5 * cos(azimut * 13.0 - uTemps * 0.08 + 1.3), 10.0);
+        rayons *= 0.75 + 0.25 * sin(uTemps * 0.6 + azimut * 3.0);
+        float gerbe = rayons * exp(-length(autour) * 8.0) * step(0.0, dot(d, uSoleil));
+        couleur += teinteSoleil * gerbe * 0.6 * jour;
+        float disqueSoleil = smoothstep(mix(0.9988, 0.9981, bas), mix(0.9995, 0.999, bas), s);
+        couleur += teinteSoleil * disqueSoleil * 5.0 * jour;
 
         // Lune : un disque pâle avec ses taches, et un halo bleuté.
         float l = max(dot(d, uLune), 0.0);
@@ -634,7 +664,10 @@ export function materiauCiel(): THREE.ShaderMaterial {
           // Sombres la nuit, teintés de rose et d'orange au lever et au coucher du soleil.
           teinte = mix(vec3(0.07, 0.09, 0.15), teinte, clamp(uLumiere, 0.0, 1.0));
           teinte = mix(teinte, uHorizon * 1.15, 0.45 * (1.0 - abs(uLumiere * 2.0 - 1.0)) * (1.0 - uNuit));
-          couleur = mix(couleur, teinte, nuage * smoothstep(0.01, 0.2, d.y) * mix(0.95, 0.6, uNuit));
+          float masque = nuage * smoothstep(0.01, 0.2, d.y) * mix(0.95, 0.6, uNuit);
+          couleur = mix(couleur, teinte, masque);
+          // Le soleil derrière un nuage : on devine son disque, et le nuage s'illumine autour de lui.
+          couleur += teinteSoleil * (pow(s, 30.0) * 0.45 + disqueSoleil * 2.2 * (1.0 - 0.6 * nuage)) * masque * jour * (1.0 - 0.6 * uCouverture);
         }
 
         gl_FragColor = vec4(couleur, 1.0);
@@ -710,6 +743,170 @@ export function greffer<T extends THREE.Material>(materiau: T, greffe: Greffe): 
   // (Seulement s'il modifie `transformed` : le sol ne fait que le lire, et doit rester pris en compte,
   // sinon l'ombrage de ce qui est enterré dessous se dessinerait par-dessus le sable.)
   if (/transformed(\.[xyz]+)?\s*[-+*/]?=(?!=)/.test(greffe.sommet ?? '')) materiau.userData.sansOcclusion = true;
+  return materiau;
+}
+
+/**
+ * Les coraux : leur surface n'est pas lisse. Elle est couverte de polypes — de petites loges serrées, sombres au
+ * centre, aux cloisons claires —, tachée par plaques, plus pâle aux pointes qui poussent et sombre au pied.
+ * La vieille roche du récif, elle, est piquetée et verdie d'algues. Le relief des loges accroche la lumière ;
+ * tout cela s'efface avec la distance, pour ne pas scintiller.
+ */
+export function materiauCorail(): THREE.MeshStandardMaterial {
+  return greffer(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 }), {
+    cle: 'corail',
+    declarationsSommet: 'varying vec3 vCorail;',
+    sommet: 'vCorail = position;',
+    declarationsFragment: /* glsl */ `
+      varying vec3 vCorail;
+      float gReliefCorail = 0.0;
+      float gFonduCorail = 0.0;
+      vec3 hacheCorail(vec3 p) {
+        p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)));
+        return fract(sin(p) * 43758.5453);
+      }
+      // Les loges des polypes : distance au centre de la loge la plus proche, et à la suivante.
+      vec2 logesCorail(vec3 p) {
+        vec3 i = floor(p);
+        vec3 f = fract(p);
+        float d1 = 8.0;
+        float d2 = 8.0;
+        for (int x = -1; x <= 1; x++) {
+          for (int y = -1; y <= 1; y++) {
+            for (int z = -1; z <= 1; z++) {
+              vec3 g = vec3(float(x), float(y), float(z));
+              vec3 r = g + hacheCorail(i + g) - f;
+              float d = dot(r, r);
+              if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+            }
+          }
+        }
+        return sqrt(vec2(d1, d2));
+      }
+      float bruitCorail(vec3 p) {
+        vec3 i = floor(p);
+        vec3 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = mix(mix(hacheCorail(i).x, hacheCorail(i + vec3(1, 0, 0)).x, f.x), mix(hacheCorail(i + vec3(0, 1, 0)).x, hacheCorail(i + vec3(1, 1, 0)).x, f.x), f.y);
+        float b = mix(mix(hacheCorail(i + vec3(0, 0, 1)).x, hacheCorail(i + vec3(1, 0, 1)).x, f.x), mix(hacheCorail(i + vec3(0, 1, 1)).x, hacheCorail(i + vec3(1, 1, 1)).x, f.x), f.y);
+        return mix(a, b, f.z);
+      }`,
+    fragment: /* glsl */ `
+      {
+        gFonduCorail = 1.0 - smoothstep(16.0, 42.0, length(vViewPosition));
+        vec3 teinte = diffuseColor.rgb;
+        // Un corail vivant est coloré ; la roche du récif est grise.
+        float vivant = smoothstep(0.06, 0.26, max(teinte.r, max(teinte.g, teinte.b)) - min(teinte.r, min(teinte.g, teinte.b)));
+        vec2 loges = logesCorail(vCorail * mix(7.0, 12.0, vivant));
+        float centre = smoothstep(0.0, 0.3, loges.x);
+        float cloison = 1.0 - smoothstep(0.02, 0.17, loges.y - loges.x);
+        float taches = bruitCorail(vCorail * 3.1) * 0.65 + bruitCorail(vCorail * 8.3 + 4.0) * 0.35;
+        teinte *= 0.84 + 0.34 * taches;
+        teinte *= mix(1.0, (0.6 + 0.4 * centre) * (1.0 + 0.24 * cloison), gFonduCorail * mix(0.6, 1.0, vivant));
+        // Les pointes qui poussent sont pâles ; le pied, à l'ombre et envasé, est sombre.
+        teinte = mix(teinte, teinte * 1.2 + vec3(0.12), vivant * 0.65 * smoothstep(0.62, 1.05, vCorail.y));
+        teinte *= 0.7 + 0.3 * smoothstep(0.0, 0.32, vCorail.y);
+        // La roche : des plaques d'algues vertes et de corail mort rosé.
+        teinte = mix(teinte, teinte * vec3(0.74, 1.02, 0.7), (1.0 - vivant) * smoothstep(0.45, 0.7, taches));
+        teinte = mix(teinte, teinte * vec3(1.12, 0.92, 0.95), (1.0 - vivant) * smoothstep(0.42, 0.2, taches));
+        diffuseColor.rgb = teinte;
+        gReliefCorail = centre * 0.7 + cloison * 0.5;
+        gRugosite = mix(0.94, 0.72, centre * cloison);
+      }`,
+    normale: /* glsl */ `
+      {
+        vec3 dpx = dFdx(vViewPosition);
+        vec3 dpy = dFdy(vViewPosition);
+        vec3 r1 = cross(dpy, normal);
+        vec3 r2 = cross(normal, dpx);
+        float det = dot(dpx, r1);
+        vec3 pente = sign(det) * (dFdx(gReliefCorail) * r1 + dFdy(gReliefCorail) * r2);
+        normal = normalize(abs(det) * normal - 0.011 * gFonduCorail * pente);
+      }`,
+  });
+}
+
+/**
+ * Le sol de la grande île. De loin, c'est une image peinte (forêt, prairies, roche). De près, et sur les parois du
+ * volcan, on y ajoute la matière de la pierre : des strates qui ondulent, des bancs durs en saillie, des fissures,
+ * des coulures sombres là où l'eau ruisselle, du lichen ; et le grain de l'herbe et du sable sous les pieds.
+ */
+export function materiauGrandeIle(peinture: THREE.Texture): THREE.MeshStandardMaterial {
+  const materiau = greffer(new THREE.MeshStandardMaterial({ map: peinture, roughness: 0.92 }), {
+    cle: 'grande-ile',
+    declarationsSommet: 'varying vec3 vSolGI;\nvarying vec3 vNormaleGI;',
+    sommet: 'vSolGI = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvNormaleGI = normal;',
+    declarationsFragment: /* glsl */ `
+      varying vec3 vSolGI;
+      varying vec3 vNormaleGI;
+      float gReliefGI = 0.0;
+      float gForceGI = 0.0;
+      ${BRUIT}`,
+    fragment: /* glsl */ `
+      {
+        vec3 p = vSolGI;
+        vec3 n = normalize(vNormaleGI);
+        float eloigne = length(vViewPosition);
+        float pres = 1.0 - smoothstep(60.0, 260.0, eloigne);
+        float moyen = 1.0 - smoothstep(500.0, 1100.0, eloigne);
+        // À quel point c'est de la roche : là où c'est raide (et hors de l'eau).
+        float raide = smoothstep(0.2, 0.42, 1.0 - n.y) * smoothstep(0.6, 2.5, p.y);
+        // La paroi vue de face : on la lit dans le plan vertical le plus proche (deux projections fondues).
+        vec2 poids = n.xz * n.xz;
+        poids /= max(1e-4, poids.x + poids.y);
+        vec2 faceX = vec2(p.z, p.y);
+        vec2 faceZ = vec2(p.x, p.y);
+        // Les strates : presque horizontales, elles ondulent et changent d'épaisseur.
+        float ondule = bruit(p.xz * 0.012) * 26.0 + bruit(p.xz * 0.05 + 9.0) * 5.0;
+        float h = p.y + ondule;
+        float strate = bruit(vec2(h * 0.55, 1.7)) * 0.6 + bruit(vec2(h * 1.9, 8.3)) * 0.4;
+        float banc = smoothstep(0.42, 0.58, bruit(vec2(h * 0.23, 4.1)));
+        // Le grain et les fissures de la pierre (les fissures tombent surtout à la verticale).
+        float grainRoche = poids.x * fbm(faceX * vec2(0.35, 0.8)) + poids.y * fbm(faceZ * vec2(0.35, 0.8));
+        float fin = poids.x * fbm(faceX * 2.3 + 5.0) + poids.y * fbm(faceZ * 2.3 + 5.0);
+        float fissure = poids.x * abs(fbm(faceX * vec2(0.42, 0.11) + 20.0) - 0.5) + poids.y * abs(fbm(faceZ * vec2(0.42, 0.11) + 20.0) - 0.5);
+        float coulure = poids.x * bruit(faceX * vec2(0.22, 0.02) + 3.0) + poids.y * bruit(faceZ * vec2(0.22, 0.02) + 3.0);
+        vec3 roche = mix(vec3(0.115, 0.1, 0.09), vec3(0.34, 0.31, 0.27), strate * 0.6 + grainRoche * 0.5 - 0.05);
+        roche = mix(roche, vec3(0.3, 0.17, 0.1), smoothstep(0.5, 0.75, bruit(p.xz * 0.011 + 40.0) + (strate - 0.5) * 0.3) * 0.55);
+        roche = mix(roche, roche * 1.3 + 0.03, banc * 0.55);
+        roche *= 0.55 + 0.45 * smoothstep(0.0, 0.035, fissure);
+        roche *= mix(1.0, 0.62, smoothstep(0.55, 0.8, coulure));
+        roche *= 0.8 + 0.4 * mix(grainRoche, fin, pres);
+        // Du lichen jaune-vert et de la mousse sur les replats et dans le bas.
+        float mousse = smoothstep(0.5, 0.72, bruit(p.xz * 0.09 + 60.0) + (1.0 - raide) * 0.25 - p.y * 0.0022);
+        roche = mix(roche, vec3(0.16, 0.24, 0.07) * (0.7 + 0.6 * fin), mousse * 0.45);
+        // (De très loin, on garde un peu de la peinture : ses grandes ombres et ses ravines donnent le modelé.)
+        // (L'herbe et la forêt peintes : un vert de sous-bois, pas un vert de pelouse.)
+        vec3 peint = diffuseColor.rgb;
+        float lueur = dot(peint, vec3(0.3, 0.5, 0.2));
+        float verdure = smoothstep(0.02, 0.12, peint.g - max(peint.r, peint.b));
+        peint = mix(peint, mix(vec3(lueur), peint, 0.62) * vec3(0.74, 0.66, 0.7), verdure);
+        roche *= 0.7 + 1.6 * lueur;
+        diffuseColor.rgb = mix(peint, roche, raide * mix(0.55, 0.9, moyen));
+        // Sous les pieds : le grain du sable, de l'herbe et des galets.
+        float sol = bruit(p.xz * 2.6) * 0.5 + bruit(p.xz * 9.0) * 0.3 + bruit(p.xz * 0.6) * 0.2;
+        diffuseColor.rgb *= 1.0 + (sol - 0.5) * 0.5 * pres * (1.0 - raide);
+        gReliefGI = (strate * 0.5 + banc * 0.8 + smoothstep(0.0, 0.035, fissure) * 0.7 + fin * 0.5 * pres) * raide + sol * 0.25 * (1.0 - raide) * pres;
+        gForceGI = mix(0.25, 1.0, moyen);
+        gRugosite = mix(0.95, 0.8, raide * banc);
+      }`,
+    normale: /* glsl */ `
+      {
+        vec3 dpx = dFdx(vViewPosition);
+        vec3 dpy = dFdy(vViewPosition);
+        vec3 r1 = cross(dpy, normal);
+        vec3 r2 = cross(normal, dpx);
+        float det = dot(dpx, r1);
+        vec3 pente = sign(det) * (dFdx(gReliefGI) * r1 + dFdy(gReliefGI) * r2);
+        normal = normalize(abs(det) * normal - 0.35 * gForceGI * pente);
+      }`,
+  });
+  // La brume de l'horizon l'estompe, mais moins que le reste : de l'île du départ, on doit distinguer sa forêt et sa roche.
+  const greffe = materiau.onBeforeCompile;
+  materiau.onBeforeCompile = (shader, moteur) => {
+    greffe.call(materiau, shader, moteur);
+    shader.vertexShader = shader.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>\nvFogDepth *= 0.55;');
+  };
   return materiau;
 }
 

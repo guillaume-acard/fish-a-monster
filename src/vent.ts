@@ -1,5 +1,6 @@
 // Le vent : il tourne et change de force au fil des heures. La mer (moutons), le ciel (nuages), la fumée,
 // les palmes et la ligne qu'on lance le suivent tous. Souvent calme ou modéré ; les coups de vent sont rares.
+import { horsCratere } from './grandeile';
 import * as THREE from 'three';
 
 /** L'état du vent à cet instant, lu par tout le jeu. */
@@ -192,7 +193,8 @@ const TRAINS_HOULE = [
 export function forceHoule(x: number, z: number): number {
   const u = Math.min(1, Math.max(0, (Math.hypot(x, z) - 150) / (640 - 150)));
   const large = u * u * (3 - 2 * u);
-  return TEMPETE.force * (1 + 0.35 * large) + 0.4 * large;
+  // (Le lac du cratère est à l'abri de tout : la houle n'y entre pas.)
+  return (TEMPETE.force * (1 + 0.35 * large) + 0.7 * large) * horsCratere(x, z);
 }
 
 /** L'eau s'apaise près du rivage : la houle n'y monte pas (`bord` : distance au rivage, en mètres). */

@@ -261,7 +261,9 @@ export function cadrer(
     meilleureNote = note;
     const animal = animalParId(sujet.animal);
     if (!animal) continue;
-    const entier = ex + rayonEcran <= cadre.l / 2 && ey + rayonEcran <= cadre.h / 2;
+    // (Une nuée de lucioles n'a pas de bord : de près ou au zoom, elle déborde du cadre sans que la photo soit
+    // ratée. Il suffit qu'on la vise.)
+    const entier = !sujet.objet || (ex + rayonEcran <= cadre.l / 2 && ey + rayonEcran <= cadre.h / 2);
     const defaut: Defaut = !entier ? 'coupe' : taille < TAILLE_MIN ? 'petit' : null;
     const centre = Math.hypot(ex, ey) / cadre.h < CENTRE_3;
     const etoiles = defaut ? 0 : taille >= TAILLE_3 && centre ? 3 : taille >= TAILLE_2 ? 2 : 1;

@@ -5,6 +5,7 @@ import { formaterArgent } from './fish';
 import { ANIMAUX, APPAREILS, appareilDe } from './photo';
 import type { Partie } from './save';
 import { OUTILS } from './tresor';
+import { MODELES } from './boats';
 import { lettreTouche } from './input';
 import { echapper, el } from './ui';
 
@@ -12,7 +13,7 @@ type Onglet = 'appareils' | 'outils';
 
 const ONGLETS: [Onglet, string][] = [
   ['appareils', '📷 Appareils photo'],
-  ['outils', '⛏️ Outils'],
+  ['outils', '⛏️ Outils et cordages'],
 ];
 
 export interface ContexteExploration {
@@ -62,7 +63,8 @@ export class Exploration {
       sons.bouton();
     } else if (action === 'acheter') {
       const article = [...APPAREILS, ...OUTILS].find((a) => a.id === arg);
-      if (article && !partie.outils.includes(article.id)) {
+      const verrou = (article as { apresBateau?: string } | undefined)?.apresBateau;
+      if (article && !partie.outils.includes(article.id) && (!verrou || partie.bateaux.includes(verrou))) {
         if (partie.argent < article.prix) sons.refus();
         else {
           partie.argent -= article.prix;
@@ -120,9 +122,13 @@ export class Exploration {
       intro +
       OUTILS.map((o) => {
         const possede = partie.outils.includes(o.id);
+        // (Certains ne servent qu'au bout du monde : il faut d'abord le bateau qui y mène.)
+        const verrou = !possede && !!o.apresBateau && !partie.bateaux.includes(o.apresBateau);
         const bouton = possede
-          ? '<button disabled>Dans ton équipement ✔</button>'
-          : `<button data-action="acheter" data-arg="${o.id}" ${partie.argent < o.prix ? 'disabled' : ''}>Acheter</button>`;
+          ? `<button disabled>${o.id === 'echelle' ? 'Dans ton sac ✔ (à poser sur place)' : 'Dans ton équipement ✔'}</button>`
+          : verrou
+            ? `<button disabled>🔒 Il faut le ${echapper(MODELES.find((m) => m.id === o.apresBateau)?.nom ?? 'plus grand bateau')}</button>`
+            : `<button data-action="acheter" data-arg="${o.id}" ${partie.argent < o.prix ? 'disabled' : ''}>Acheter</button>`;
         return `<div class="ligne" ${possede ? 'style="outline:2px solid #ffd166"' : ''}>
           <div class="vignette icone">${o.icone}</div>
           <div class="grandit"><span class="nom">${echapper(o.nom)}</span>

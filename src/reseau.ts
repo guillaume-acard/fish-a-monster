@@ -29,8 +29,8 @@ export interface EtatJoueur {
   appat: [number, number] | null;
   combat: boolean;
   bateaux: BateauTransmis[];
-  /** Son allure : chapeau, numéro de canne, taille du moulinet, lunettes. */
-  allure: [string, number, number, string];
+  /** Son allure : chapeau, numéro de canne, taille du moulinet, lunettes, et ce qu'il porte pour ranger le poisson. */
+  allure: [string, number, number, string, string?];
 }
 
 export interface JoueurDistant {

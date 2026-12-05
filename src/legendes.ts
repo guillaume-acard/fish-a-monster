@@ -44,7 +44,7 @@ export const LEGENDES: Legende[] = [
     base: 'merou',
     poids: 68,
     zone: 'bord',
-    lieu: { x: -18, z: 102, rayon: 24 },
+    lieu: { x: -18, z: 117, rayon: 24 },
     moment: 'soir',
     appat: 'seiche',
     coriace: 0.08,
@@ -135,10 +135,10 @@ export const LEGENDES: Legende[] = [
 ];
 
 /** Où l'on pêche pour trouver ses indices, en mots. */
-const OU_PECHER: Record<Zone, string> = { bord: 'au bord de mer', large: 'au large', hauteMer: 'en haute mer' };
+const OU_PECHER: Record<Zone, string> = { bord: 'au bord de mer', large: 'au large', hauteMer: 'en haute mer', lac: 'dans le lac du cratère' };
 
 /** Chance de trouver un indice à chaque prise faite dans les eaux d'une légende. */
-const CHANCE_INDICE: Record<Zone, number> = { bord: 0.12, large: 0.15, hauteMer: 0.2 };
+const CHANCE_INDICE: Record<Zone, number> = { bord: 0.12, large: 0.15, hauteMer: 0.2, lac: 0 };
 /** Quand elle est là et que tout est réuni, part des touches qui sont la légende elle-même. */
 const CHANCE_TOUCHE = 0.7;
 /** Les heures de chaque moment de la journée (la nuit passe minuit). */

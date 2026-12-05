@@ -3,14 +3,19 @@
 import type { ModeleBateau } from './boats';
 import type { Partie } from './save';
 
-/** Les bateaux à moteur : la taille du réservoir de série (en litres) et ce que le moteur boit à fond (litres par seconde). */
-export const MOTEURS: Record<string, { litres: number; conso: number }> = {
-  moteur: { litres: 40, conso: 0.2 },
-  chalutier: { litres: 120, conso: 0.4 },
+/**
+ * Les bateaux à moteur : la taille du réservoir de série (en litres), ce que le moteur boit à fond (litres par
+ * seconde) et le prix du litre, en pièces (le gros diesel du chalutier coûte bien plus cher que le mélange du petit moteur).
+ */
+export const MOTEURS: Record<string, { litres: number; conso: number; prixLitre: number }> = {
+  moteur: { litres: 40, conso: 0.2, prixLitre: 50 },
+  chalutier: { litres: 120, conso: 0.4, prixLitre: 250 },
 };
 
-/** Prix du litre, en pièces. */
-export const PRIX_LITRE = 5;
+/** Prix du litre pour ce bateau, en pièces. */
+export function prixLitre(id: string): number {
+  return MOTEURS[id]?.prixLitre ?? 0;
+}
 
 /** Les réservoirs plus grands : par quoi ils multiplient celui de série, et leur prix (en part du prix du bateau). */
 export const RESERVOIRS = [
@@ -66,7 +71,7 @@ export function consommer(partie: Partie, id: string, allure: number, dt: number
 
 /** Prix du plein (arrondi à la pièce au-dessus), et du prochain réservoir (null s'il n'y en a plus de plus grand). */
 export function prixDuPlein(partie: Partie, id: string): number {
-  return Math.ceil((capacite(partie, id) - essence(partie, id)) * PRIX_LITRE);
+  return Math.ceil((capacite(partie, id) - essence(partie, id)) * prixLitre(id));
 }
 
 export function prochainReservoir(partie: Partie, modele: ModeleBateau): { nom: string; litres: number; prix: number } | null {

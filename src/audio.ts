@@ -618,6 +618,11 @@ export class Sons {
     this.bruit(3.6, 75, 0.36, 34, 0.7, 0.5);
     this.note(58, 2.2, 'sine', 0.2 + 0.2 * proche, 30, 0.05);
   }
+  /** Un coup de marteau sur un chantier (`force` : de 0 à 1, selon la distance). */
+  marteau(force = 1): void {
+    this.bruit(0.05, 2100, 0.2 * force, 800, 0, 2);
+    this.note(210, 0.07, 'triangle', 0.13 * force, 120);
+  }
   /** Un coup de pelle dans le sable. */
   pelle(): void {
     this.bruit(0.2, 1500, 0.2, 420, 0, 0.8);

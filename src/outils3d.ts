@@ -133,3 +133,50 @@ export function marquer<T extends THREE.BufferGeometry>(geo: T, matiere: number)
   geo.setAttribute('matiere', new THREE.BufferAttribute(new Float32Array(n).fill(matiere), 1));
   return geo;
 }
+
+/**
+ * Une étoile de mer en volume : cinq bras charnus, bombés le long de leur arête et qui s'affinent vers une pointe
+ * un peu relevée, autour d'un cœur plus épais. On garde, pour chaque sommet, son angle autour du cœur et sa distance
+ * au cœur (0 à 1) : c'est ce qui permet de faire onduler les bras.
+ */
+export function geometrieEtoile(): { geo: THREE.BufferGeometry; angles: Float32Array; distances: Float32Array } {
+  const TOURS = 60;
+  const ANNEAUX = 7;
+  const sommets: number[] = [];
+  const teintes: number[] = [];
+  const faces: number[] = [];
+  const angles: number[] = [];
+  const distances: number[] = [];
+  for (let j = 0; j <= ANNEAUX; j++) {
+    const t = j / ANNEAUX;
+    for (let i = 0; i < TOURS; i++) {
+      const a = (i / TOURS) * Math.PI * 2;
+      // 1 sur l'axe d'un bras, 0 dans le creux entre deux bras.
+      const bras = Math.pow(0.5 + 0.5 * Math.cos(5 * a), 1.7);
+      const rayon = 0.075 + 0.16 * bras;
+      const r = rayon * t;
+      const coeur = Math.exp(-(r * r) / 0.006);
+      const y = 0.014 + (0.06 * coeur + 0.045 * bras * (1 - t * t)) * (1 - Math.pow(t, 6)) + 0.012 * bras * t * t * t;
+      sommets.push(Math.cos(a) * r, y, Math.sin(a) * r);
+      angles.push(a);
+      distances.push(r / 0.235);
+      // Petits grains clairs sur le dos, bord un peu plus sombre.
+      const grain = (i * 7 + j * 13) % 5 === 0 && t > 0.15 && t < 0.9 ? 1.25 : 1;
+      const c = (0.78 + 0.22 * (1 - t)) * grain;
+      teintes.push(c, c, c);
+    }
+  }
+  for (let j = 0; j < ANNEAUX; j++) {
+    for (let i = 0; i < TOURS; i++) {
+      const a = j * TOURS + i;
+      const b = j * TOURS + ((i + 1) % TOURS);
+      faces.push(a, b, a + TOURS, b, b + TOURS, a + TOURS);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(sommets, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(teintes, 3));
+  geo.setIndex(faces);
+  geo.computeVertexNormals();
+  return { geo, angles: Float32Array.from(angles), distances: Float32Array.from(distances) };
+}

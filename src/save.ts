@@ -4,6 +4,8 @@ export interface PoissonPris {
   id: string;
   poids: number;
   prix: number;
+  /** Vrai s'il est resté à bord, dans la glacière du bateau (on ne le porte pas sur soi). */
+  cale?: boolean;
 }
 
 /** La chasse au trésor : des bouteilles à la mer apportent, morceau par morceau, la carte d'un trésor enterré. */
@@ -54,8 +56,13 @@ export interface Partie {
   leurre: string;
   /** Sonar possédé (identifiant) : il règle la distance à laquelle on repère les bancs de poissons. */
   sonar: string;
-  /** Sac porté (identifiant) : il fixe le poids de poisson qu'on peut emporter. */
+  /** Ce qu'on porte sur soi pour ranger le poisson (seau, panier ou sac à dos) : il fixe le poids qu'on peut emporter à pied. */
   sac: string;
+  /** Le plus grand conteneur de bord acheté (glacière, bac, caisson), ou null : il ne sert qu'en bateau. */
+  cale: string | null;
+  /** Habits achetés chez le tailleur, et ceux qu'on porte (haut, bas, chaussures). */
+  habits: string[];
+  tenue: { haut: string; bas: string; chaussures: string };
   /** Outils achetés à la boutique de pêche (la pelle, pour déterrer les trésors). */
   outils: string[];
   /** La chasse au trésor en cours (bouteilles à la mer, carte, lieu où creuser). */
@@ -91,6 +98,8 @@ export interface Partie {
   amenagements: string[];
   /** Le dernier jour où l'aquarium a versé sa recette. */
   jourAquarium: number;
+  /** Les poissons confiés à l'aquarium public : ce sont eux qui attirent les visiteurs. */
+  aquarium: PoissonPris[];
   /** L'essence des bateaux à moteur : identifiant du bateau -> litres qu'il reste (absent = le plein). */
   essence: Record<string, number>;
   /** Le réservoir monté sur chaque bateau à moteur : identifiant du bateau -> niveau (0 = celui de série). */
@@ -250,6 +259,9 @@ export function nouvellePartie(nom: string): Partie {
     leurre: 'hamecon',
     sonar: 'oeil',
     sac: 'seau',
+    cale: null,
+    habits: ['chemise', 'short-bleu', 'cuir'],
+    tenue: { haut: 'chemise', bas: 'short-bleu', chaussures: 'cuir' },
     outils: [],
     // (La première bouteille arrive vite : c'est elle qui lance la chasse au trésor.)
     tresor: { morceaux: 0, bouteille: null, prochaine: 10, lieu: null },
@@ -269,12 +281,13 @@ export function nouvellePartie(nom: string): Partie {
     trophees: [],
     amenagements: [],
     jourAquarium: 0,
+    aquarium: [],
     essence: {},
     reservoirs: {},
     moteurs: {},
     legendes: {},
     collection: {},
-    position: { x: 0, z: 48, lacet: Math.PI },
+    position: { x: 0, z: 63, lacet: Math.PI },
     positionsBateaux: {},
     aBord: null,
     correctif: CORRECTIF,
@@ -286,7 +299,7 @@ export function nouvellePartie(nom: string): Partie {
 const fichierPartie = (emplacement: number) => `partie-${emplacement}`;
 
 /** À augmenter quand un correctif doit être appliqué une fois aux parties en cours. */
-const CORRECTIF = 1;
+const CORRECTIF = 2;
 
 export async function lirePartie(emplacement: number): Promise<Partie | null> {
   try {
@@ -314,7 +327,8 @@ export function completerPartie(brut: any): Partie | null {
   // tous les bateaux au ponton.
   // Correctif 1 : on pouvait descendre du bateau de trop loin et ne plus pouvoir y remonter. Les parties
   // d'avant repartent elles aussi de la plage, bateaux au ponton (une seule fois).
-  if (!brut.positionsBateaux || typeof brut.positionsBateaux !== 'object' || !(Number(brut.correctif) >= 1)) {
+  // Correctif 2 : l'île a grandi d'un quart, et tout ce qui s'y trouve a bougé. Même remède.
+  if (!brut.positionsBateaux || typeof brut.positionsBateaux !== 'object' || !(Number(brut.correctif) >= 2)) {
     partie.position = nouvellePartie('').position;
     partie.positionsBateaux = {};
     partie.aBord = null;
@@ -327,6 +341,19 @@ export function completerPartie(brut: any): Partie | null {
   if (!partie.moulinets.includes(partie.moulinet)) partie.moulinet = 'origine';
   partie.stats = { ...nouvellePartie('').stats, ...partie.stats };
   if (!partie.chapeaux.includes('paille')) partie.chapeaux.unshift('paille');
+  // Les grands conteneurs ne se portent plus : ils restent à bord. Qui en avait un le retrouve sur ses bateaux,
+  // et garde un sac à dos pour la pêche à pied.
+  const DE_BORD = ['glaciere', 'chariot', 'caisson'];
+  if (DE_BORD.includes(partie.sac)) {
+    partie.cale = partie.sac;
+    partie.sac = 'sac';
+  }
+  if (typeof partie.cale !== 'string' || !DE_BORD.includes(partie.cale)) partie.cale = null;
+  const base = nouvellePartie('');
+  partie.habits = Array.isArray(brut.habits) ? brut.habits.filter((h: unknown): h is string => typeof h === 'string') : [];
+  for (const h of base.habits) if (!partie.habits.includes(h)) partie.habits.push(h);
+  partie.tenue = { ...base.tenue, ...(brut.tenue && typeof brut.tenue === 'object' ? brut.tenue : {}) };
+  for (const k of ['haut', 'bas', 'chaussures'] as const) if (!partie.habits.includes(partie.tenue[k])) partie.tenue[k] = base.tenue[k];
   // Anciennes sauvegardes : le poids total pêché n'était pas compté (on le retrouve dans l'historique), et il n'y
   // avait ni badges ni barrière au ponton. Qui possède déjà un bateau garde évidemment son ponton ouvert.
   if (typeof brut.stats?.kilos !== 'number') partie.stats.kilos = partie.historique.reduce((somme, h) => somme + h.poids, 0);
@@ -334,6 +361,8 @@ export function completerPartie(brut: any): Partie | null {
   if (!Array.isArray(partie.trophees)) partie.trophees = [];
   partie.amenagements = Array.isArray(brut.amenagements) ? brut.amenagements.filter((a: unknown): a is string => typeof a === 'string') : [];
   if (typeof brut.jourAquarium !== 'number' || !Number.isFinite(brut.jourAquarium)) partie.jourAquarium = 0;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  partie.aquarium = Array.isArray(brut.aquarium) ? brut.aquarium.filter((p: any) => p && typeof p.id === 'string' && Number.isFinite(p.poids) && Number.isFinite(p.prix)).slice(0, 12) : [];
   // Anciennes sauvegardes : ni essence (les bateaux ont le plein), ni réservoirs, ni légendes.
   const nombres = (o: unknown, min: number, max: number): Record<string, number> => {
     const propre: Record<string, number> = {};

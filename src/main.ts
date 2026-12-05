@@ -2,12 +2,16 @@
 import './style.css';
 import * as THREE from 'three';
 import { Aquarium } from './aquarium';
+import { Bassin } from './bassin';
+import { PavillonAquarium } from './pavillon';
+import { VisiteursAquarium } from './visiteurs';
 import { TEMPETE, VENT, chargerVent, etatVent, leverTempete, majVent, suivreVent } from './vent';
 import { Tempete } from './tempete';
-import { MORCEAUX, PORTEE_BOUTEILLE, Tresors, aLaPelle, fouiller, ouvrirTresor, type Butin, majBouteille, peutCreuser, ramasserBouteille, repereTresor, zoneBouteille } from './tresor';
+import { COL, ECHELLE, GRANDE_ILE, VOLCAN, marchableGrandeIle, pointDuVolcan } from './grandeile';
+import { MORCEAUX, PORTEE_BOUTEILLE, Tresors, aLaPelle, aLesEchelles, fouiller, ouvrirTresor, type Butin, majBouteille, peutCreuser, ramasserBouteille, repereTresor, replacerTresor, zoneBouteille } from './tresor';
 import { HEURE_LIMITE, commandeDuJour, etatCommande, libelleCommande, majCommande } from './commandes';
 import { Exploration } from './exploration';
-import { OUVERTURE_AQUARIUM, Projets, construit, recetteAquarium } from './amenagements';
+import { OUVERTURE_AQUARIUM, PLACES_AQUARIUM, Projets, construit, recetteAquarium } from './amenagements';
 import { Album } from './album';
 import { Grimoire, LEGENDES, chercherIndice, conseilLegende, legendeQuiMord, prendreLegende, reperesLegendes, NB_INDICES } from './legendes';
 import { CHAMP_JEU, Viseur, appareilDe, cadrer, champPourZoom, developper, rangerPhoto, texteDefaut, type Cadrage, type SujetPhoto } from './photo';
@@ -17,7 +21,7 @@ import { Social, profilDe } from './social';
 import { Interieur, type CoinMaison } from './maison';
 import { Atelier } from './trophees';
 import { Sons } from './audio';
-import { Tailleur, capaciteSac, poidsPorte, sacDe } from './clothes';
+import { Tailleur, caleDe, capaciteCale, capaciteSac, habitDe, placeLibre, poidsEnCale, poidsPorte, sacDe } from './clothes';
 import { Flotte, REGLAGES_BATEAUX, type Bateau } from './boats';
 import { ESPECES, RARETES, especeParId, formaterArgent, formaterPoids, prixDe, tailleDe, tirerPoisson } from './fish';
 import { vignettePoisson } from './vignettes';
@@ -30,7 +34,10 @@ import { Entrees, lettreTouche, quandClavierConnu, touchesMarche } from './input
 import { Menus } from './menu';
 import { GrandeCarte } from './grandecarte';
 import { Carte } from './minimap';
-import { Crabes, Mouettes, Passants, PecheurDuBord, Vendeur, Voilier } from './npc';
+import { Crabes, Mouettes, Passants, PecheurDuBord, Vendeur } from './npc';
+import { Caseyeur } from './caseyeur';
+import { installerIcones } from './icones';
+import { Voilier } from './voilier';
 import { Joueur, type StyleChapeau } from './player';
 import { statsCanne } from './rods';
 import {
@@ -71,6 +78,7 @@ import {
   OBSTACLES, REGLAGES_DETAILS,
   HAUT_PHARE, ILE, PHARE, PORTE_PHARE,
   PONTON,
+  PONTON3,
   RAYON_RIVAGE,
   distanceIle,
   eloignement,
@@ -83,6 +91,7 @@ import {
   ATELIER,
   EXPLORATION,
   PANNEAU_PROJETS,
+  dansAquarium,
   HAMAC,
   estMarchable,
   momentDeLaJournee,
@@ -97,7 +106,7 @@ import {
   type Remous,
 } from './world';
 
-type Mode = 'menu' | 'jeu' | 'pause' | 'boutique' | 'inventaire' | 'equipement' | 'tailleur' | 'restaurant' | 'chantier' | 'carte' | 'joueurs' | 'atelier' | 'exploration' | 'album' | 'projets' | 'legendes';
+type Mode = 'menu' | 'jeu' | 'pause' | 'boutique' | 'inventaire' | 'equipement' | 'tailleur' | 'restaurant' | 'chantier' | 'carte' | 'joueurs' | 'atelier' | 'exploration' | 'album' | 'projets' | 'bassin' | 'legendes';
 
 const INTERVALLE_SAUVEGARDE = 60; // secondes entre deux sauvegardes automatiques
 /** En multijoueur, la partie est confiée au serveur plus souvent (si la liaison tombe, on ne perd presque rien). */
@@ -107,6 +116,8 @@ const canvas = el<HTMLCanvasElement>('jeu');
 const rendu = new THREE.WebGLRenderer({ canvas, antialias: true });
 rendu.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // (réglé pour de bon dans redimensionner, selon les options)
 rendu.shadowMap.enabled = true;
+// (Le chantier de l'aquarium monte ses murs rangée par rangée : un plan de coupe les tranche.)
+rendu.localClippingEnabled = true;
 rendu.shadowMap.type = THREE.PCFSoftShadowMap;
 rendu.toneMapping = THREE.NeutralToneMapping;
 rendu.toneMappingExposure = 1.05;
@@ -129,7 +140,9 @@ pecheurDuBord.surPas = (x, z, angle, gauche) => {
   if (Math.hypot(x - joueur.x, z - joueur.z) < 45) laisserEmpreinte(x, z, angle, gauche, 0.55);
 };
 const crabes = new Crabes(scene);
+installerIcones();
 const voilier = new Voilier(scene);
+const caseyeur = new Caseyeur(scene);
 const avions = new Avions(scene);
 const drapeau = new Drapeau(scene);
 const mouettes = new Mouettes(scene, monde.perchoirs, 3);
@@ -329,6 +342,9 @@ bancs.coins = monde.remous;
 const carte = new Carte(el<HTMLCanvasElement>('carte-toile'), bancs);
 const grandeCarte = new GrandeCarte(bancs);
 const aquarium = new Aquarium(scene, bancs);
+/** Le pavillon de l'aquarium public, au milieu de l'île (caché tant qu'il n'est pas financé). */
+const pavillon = new PavillonAquarium(scene);
+const visiteurs = new VisiteursAquarium(scene);
 /** Le dernier « bip » du sonar (en millisecondes) : il ne sonne que de temps en temps, pas à chaque onde. */
 let dernierBip = -Infinity;
 const ECART_BIPS = 20000;
@@ -428,6 +444,7 @@ const peche = new Peche({
     lacher: () => pieuvre.lacher(),
   },
   legende: (x, z, leurre) => (partie ? legendeQuiMord(partie, x, z, leurre) : null),
+  bateauId: () => bateau?.modele.id ?? null,
   surLegende: (id, poids) => {
     if (!partie) return 0;
     const prime = prendreLegende(partie, id, poids);
@@ -498,10 +515,15 @@ const chantier = new Chantier({
   },
 });
 
+let echellesAnnoncees = false;
 const exploration = new Exploration({
   partie: () => partie!,
   sons,
   surChangement: () => {
+    if (partie && aLesEchelles(partie) && !echellesAnnoncees) {
+      echellesAnnoncees = true;
+      ui.toast('L’échelle de corde est dans ton sac. Va la poser sur la grande île du sud : accoste à son débarcadère avec le chalutier, la paroi du volcan est juste derrière la plage.', 'succes', { icone: '🪜' });
+    }
     rafraichirAffichage();
     void sauvegarder(true);
   },
@@ -519,8 +541,30 @@ const projets = new Projets({
     appliquerVillage();
     rafraichirAffichage();
     void sauvegarder(true);
+    if (a.id === 'aquarium') {
+      // L'aquarium ne sort pas de terre d'un coup : une minute de chantier, puis l'inauguration.
+      pavillon.construire();
+      sons.piece();
+      ui.annonce('🏗️', 'Le chantier commence !', a.nom, 'Les maçons sont à l’œuvre au milieu de l’île, au pied du piton : une minute de travaux. Va voir !');
+      return;
+    }
     sons.badge();
     ui.annonce(a.icone, 'Nouveau sur l’île !', a.nom, a.effet);
+  },
+  surFermeture: () => {
+    mode = 'jeu';
+    entrees.verrouiller();
+  },
+});
+
+// Le guichet de l'aquarium : on y confie ses poissons, on les reprend.
+const bassin = new Bassin({
+  partie: () => partie!,
+  sons,
+  surChangement: () => {
+    pavillon.peupler(partie!.aquarium);
+    rafraichirAffichage();
+    void sauvegarder(true);
   },
   surFermeture: () => {
     mode = 'jeu';
@@ -738,6 +782,12 @@ function appliquerVillage(): void {
   vendeurs[6].visible = ouvert.exploration;
   // Les projets de l'île déjà financés : le phare, l'aquarium, le grand ponton.
   monde.amenager({ phare: construit(partie, 'phare'), aquarium: construit(partie, 'aquarium'), grandPonton: construit(partie, 'grand-ponton') });
+  pavillon.montrer(construit(partie, 'aquarium'));
+  pavillon.peupler(partie?.aquarium ?? []);
+  monde.poserEchelles(echellesPosees(partie));
+  echellesAnnoncees = !!partie && aLesEchelles(partie);
+  // Le ponton vient peut-être de s'allonger : un bateau amarré à son ancien bout serait pris dedans.
+  flotte.degager(bateau);
 }
 
 /** Décerne les badges mérités. `silencieux` : au chargement d'une partie, sans annonce. */
@@ -961,7 +1011,7 @@ function monEtat(): EtatJoueur {
     appat: appat ? [arrondi(appat.x), arrondi(appat.z)] : null,
     combat: peche.etat === 'combat',
     bateaux: flotte.bateaux.map((b) => [b.modele.id, arrondi(b.x), arrondi(b.z), arrondi(b.angle), arrondi(b.vitesse), arrondi(b.phaseRame), arrondi(b.braquage)]),
-    allure: [p.chapeau, stats.canne.numero, stats.moulinet.taille, p.sonar === 'lunettes-pro' ? 'pro' : p.sonar === 'lunettes' ? 'simples' : 'aucune'],
+    allure: [p.chapeau, stats.canne.numero, stats.moulinet.taille, p.sonar === 'lunettes-pro' ? 'pro' : p.sonar === 'lunettes' ? 'simples' : 'aucune', p.sac],
   };
 }
 
@@ -1094,8 +1144,31 @@ const menus = new Menus(
 
 // ---------- Parties et sauvegardes ----------
 
+/** Ce qu'on peut emporter là où l'on est : sur soi à pied ; avec la glacière du bord en plus, en bateau. */
+function jaugeSac(): { porte: number; capacite: number; icone: string; note: string } {
+  const p = partie!;
+  const sac = sacDe(p);
+  const bord = bateau?.modele.id ?? null;
+  const cale = caleDe(p, bord);
+  const aBord = poidsEnCale(p);
+  if (cale) {
+    return { porte: poidsPorte(p) + aBord, capacite: capaciteSac(p) + capaciteCale(p, bord), icone: cale.icone, note: `${sac.icone} ${sac.nom} + ${cale.icone} ${cale.nom}` };
+  }
+  const note = aBord > 0 ? `+ ${formaterPoids(aBord)} restés dans la glacière du bateau` : '';
+  return { porte: poidsPorte(p), capacite: capaciteSac(p), icone: sac.icone, note };
+}
+
+let bordAffiche: string | null = null;
+function afficherSac(): void {
+  if (!partie) return;
+  bordAffiche = bateau?.modele.id ?? null;
+  const j = jaugeSac();
+  ui.sac(j.porte, j.capacite, j.icone, partie.inventaire, j.note);
+}
+
 function rafraichirAffichage(): void {
   if (!partie) return;
+  if (!pose) monde.poserEchelles(echellesPosees(partie));
   // La maison expose ce qu'on possède : trophées, cannes, moulinets, chapeaux.
   interieur.maj(partie, imagesPhotos);
   const stats = statsCanne(partie);
@@ -1107,8 +1180,20 @@ function rafraichirAffichage(): void {
     chapeauPorte = partie.chapeau;
     joueur.definirChapeau(partie.chapeau as StyleChapeau);
   }
-  const sac = sacDe(partie);
-  ui.sac(poidsPorte(partie), capaciteSac(partie), sac.icone, partie.inventaire);
+  // La tenue achetée chez le tailleur, et ce qu'il porte pour ranger le poisson (seau à la main, panier, sac à dos).
+  const couleur = (id: string) => new THREE.Color(habitDe(id).couleur).getHex();
+  const hautPorte = habitDe(partie.tenue.haut);
+  joueur.habiller({
+    haut: couleur(partie.tenue.haut),
+    motif: hautPorte.motif ?? 'uni',
+    gilet: hautPorte.gilet ? new THREE.Color(hautPorte.gilet).getHex() : undefined,
+    bas: couleur(partie.tenue.bas),
+    chaussures: couleur(partie.tenue.chaussures),
+  });
+  joueur.definirSac(partie.sac);
+  // Les glacières restent à bord : chaque bateau montre la plus grande qu'il peut porter.
+  for (const b of flotte.bateaux) b.definirConteneur(caleDe(partie, b.modele.id)?.id ?? null);
+  afficherSac();
   // Avec des lunettes polarisées (ou mieux), les reflets de l'eau ne cachent plus les poissons.
   AMBIANCE.polarise.value = sonarDe(partie).portee >= 45 ? 1 : 0;
   const leurre = leurreChoisi(partie);
@@ -1205,7 +1290,6 @@ const DUREE_RAMASSAGE = 1.9;
 function commencerRamassage(): void {
   const b = partie!.tresor.bouteille;
   if (!b || ramassage) return;
-  joueur.sortirCanne(false, true);
   const cap = Math.atan2(b.x - joueur.x, b.z - joueur.z);
   // (Il s'approche pour l'avoir juste devant le pied, et se tourne vers elle. La caméra se place derrière lui :
   // `placer` prend la direction de la caméra, qui regarde à l'opposé du visage.)
@@ -1276,7 +1360,6 @@ function commencerFouille(): void {
     ui.toast('Tu as déjà creusé ici. Essaie un peu plus loin !', '', { icone: '⛏️' });
     return;
   }
-  joueur.sortirCanne(false, true);
   fouille = { t: 0, x, z, coups: 0, jets: 0 };
   ui.indice(null);
 }
@@ -1336,7 +1419,6 @@ const _bord = new THREE.Vector3();
 function commencerOuverture(): void {
   const c = coffre;
   if (!c || ouverture) return;
-  joueur.sortirCanne(false, true);
   const cap = Math.atan2(c.x - joueur.x, c.z - joueur.z);
   // (Le genou avancé ne doit pas toucher le coffre : plus il est gros, plus on se tient loin.)
   const recul = 0.5 + 0.33 * c.taille;
@@ -1389,12 +1471,17 @@ let prechauffe = false;
 
 function lancerPartie(): void {
   const p = partie!;
+  // (L'île a pu changer depuis la sauvegarde : ni bouteille ni trésor dans l'eau.)
+  replacerTresor(p);
   oublierCoffre();
   pieuvre.cacher();
   remorquage = null;
   if (!prechauffe) {
     prechauffe = true;
-    monde.prechauffer(rendu, camera, post.cibleDeRendu());
+    // (Le pavillon de l'aquarium aussi, avec son chantier : on le remet ensuite comme il doit être.)
+    pavillon.toutMontrer();
+    monde.prechauffer(rendu, camera, post.cibleDeRendu(), [pavillon.groupe]);
+    pavillon.montrer(false);
   }
   fermerPhoto();
   // Les images de l'album sont rangées à part : on les retrouve (celles des photos que cette partie connaît).
@@ -1413,10 +1500,11 @@ function lancerPartie(): void {
   carnetArgent = p.argent;
   bateau = null;
   flotte.synchroniser(p.bateaux);
-  flotte.amarrerTout();
   // Les badges déjà mérités (anciennes parties) sont décernés sans annonce, et le village s'ouvre en conséquence.
   majBadges(true);
   appliquerVillage();
+  // (Les bateaux s'amarrent une fois le village en place : le bout du ponton dépend de ce qui est construit.)
+  flotte.amarrerTout();
   // Chaque bateau reprend la place où on l'avait laissé (s'il est bien dans l'eau ; sinon il reste au ponton).
   for (const b of flotte.bateaux) {
     const place = p.positionsBateaux[b.modele.id];
@@ -1426,6 +1514,9 @@ function lancerPartie(): void {
     b.z = place.z;
     b.angle = place.angle;
   }
+  // (Une place enregistrée peut ne plus être libre : le ponton a été allongé depuis, ou le bateau y avait été
+  // rangé de travers. Celui-là retourne à son amarre, au lieu de rester pris dans les planches.)
+  flotte.degager();
   let { x, z, lacet } = p.position;
   // Garde-fou : à pied sur un îlot sans aucun bateau à portée, on ne pourrait plus repartir.
   const naufrage = ilotA(x, z, 3) !== null && !flotte.bateaux.some((b) => Math.hypot(b.x - x, b.z - z) < 45);
@@ -1435,7 +1526,19 @@ function lancerPartie(): void {
     lacet = Math.PI;
   }
   joueur.placer(x, z, Number.isFinite(lacet) ? lacet : Math.PI);
-  joueur.sortirCanne(false, true);
+  // Un bateau laissé là où l'on ne peut plus monter à bord (la grande île a été déplacée depuis : son débarcadère
+  // n'est plus au même endroit) retourne à son amarre. Et si le joueur est à pied sur la grande île sans bateau
+  // à son débarcadère, son plus gros bateau l'y attend : sinon il ne pourrait plus repartir.
+  for (const b of flotte.bateaux) if (b.modele.id !== p.aBord && !b.pointDeDescente()) b.amarrer();
+  if (!p.aBord && (marchableGrandeIle(x, z) === true || Math.hypot(x - PONTON3.x, z - PONTON3.z1) < 45) && !flotte.bateaux.some((b) => Math.hypot(b.x - PONTON3.x, b.z - PONTON3.z2) < 60)) {
+    const b = flotte.bateaux.find((b) => b.modele.zone === 'hauteMer') ?? flotte.bateaux[flotte.bateaux.length - 1];
+    if (b) {
+      b.x = PONTON3.x;
+      b.z = PONTON3.z2 - 4.5;
+      b.angle = Math.PI / 2;
+      b.vitesse = 0;
+    }
+  }
   // On était en bateau en quittant : on y est encore.
   chargerVent(p.vent);
   heureDuVent = p.heure;
@@ -1567,7 +1670,8 @@ function ouvrirInventaire(onglet?: OngletInventaire): void {
   ui.indice(null);
   entrees.liberer();
   entrees.relacher();
-  ui.montrerInventaire(partie!, poidsPorte(partie!), capaciteSac(partie!), onglet);
+  const j = jaugeSac();
+  ui.montrerInventaire(partie!, j.porte, j.capacite, onglet, j.note);
 }
 
 function ouvrirTailleur(): void {
@@ -1592,6 +1696,14 @@ function ouvrirProjets(): void {
   entrees.liberer();
   entrees.relacher();
   projets.ouvrir();
+}
+
+function ouvrirBassin(): void {
+  mode = 'bassin';
+  ui.indice(null);
+  entrees.liberer();
+  entrees.relacher();
+  bassin.ouvrir();
 }
 
 function ouvrirExploration(): void {
@@ -1713,6 +1825,7 @@ window.addEventListener('keydown', (e) => {
   else if (mode === 'atelier') atelier.fermer();
   else if (mode === 'exploration') exploration.fermer();
   else if (mode === 'projets') projets.fermer();
+  else if (mode === 'bassin') bassin.fermer();
   else if (mode === 'legendes') grimoire.fermer();
   else if (mode === 'album') {
     if (!album.retour()) album.fermer();
@@ -1736,6 +1849,7 @@ window.addEventListener('contextmenu', (e) => {
   else if (mode === 'atelier') atelier.fermer();
   else if (mode === 'exploration') exploration.fermer();
   else if (mode === 'projets') projets.fermer();
+  else if (mode === 'bassin') bassin.fermer();
   else if (mode === 'legendes') grimoire.fermer();
   else if (mode === 'album') {
     if (!album.retour()) album.fermer();
@@ -1887,6 +2001,123 @@ function majTransfert(dt: number): [number, number] {
 /** L'escalier du phare : l'écran s'assombrit un instant, et l'on se retrouve en haut (ou en bas). */
 let ascension: { t: number; monte: boolean; fait: boolean } | null = null;
 
+// ---------- Les échelles de corde de la grande île ----------
+
+type Point = { x: number; z: number };
+/** Le joueur a-t-il déjà posé son échelle ? (Il l'achète à l'étal d'exploration, puis la déroule lui-même.) */
+function echellesPosees(p: Partie | null): boolean {
+  return !!p && p.outils.includes('echelle-dehors');
+}
+/** Où l'on prend pied au col, à un pas de l'échelle : côté lac en arrivant de la mer, côté mer en arrivant du lac. */
+const COL_COTE_LAC = pointDuVolcan(VOLCAN.crete - 4.4, COL.angle - 0.024);
+/** La hauteur des barreaux en ce point d'une échelle (elle est posée un peu au-dessus de la roche, comme dans world.ts). */
+function hauteurEchelle(x: number, z: number, dx: number, dz: number): number {
+  let y = 0;
+  for (const e of [-1.2, 0, 1.2]) y = Math.max(y, hauteurTerrain(x + dx * e, z + dz * e));
+  return y + 0.22;
+}
+
+/**
+ * Le joueur suit un trajet d'échelle : une suite de tronçons, chacun à pied (pour rejoindre ou quitter l'échelle)
+ * ou sur les barreaux. `fait` : la distance déjà parcourue.
+ */
+let grimpe: { troncons: { de: Point; vers: Point; echelle: boolean; longueur: number }[]; fait: number; phase: number; auCol: boolean } | null = null;
+let lacDecouvert = false;
+
+function commencerGrimpe(points: Point[], echelle: number, auCol: boolean): void {
+  const troncons = points.slice(1).map((vers, i) => ({ de: points[i], vers, echelle: i === echelle, longueur: Math.hypot(vers.x - points[i].x, vers.z - points[i].z) }));
+  grimpe = { troncons: troncons.filter((t) => t.longueur > 0.05), fait: 0, phase: 0, auCol };
+  ui.indice(null);
+}
+
+function majGrimpe(dt: number): [number, number] {
+  const g = grimpe!;
+  // Où en est-il ? (Sur quel tronçon, et à quelle distance de son début.)
+  let reste = g.fait;
+  let i = 0;
+  while (i < g.troncons.length - 1 && reste > g.troncons[i].longueur) reste -= g.troncons[i++].longueur;
+  const tr = g.troncons[i];
+  const pas = (tr.echelle ? 6.2 : 3.6) * dt;
+  g.fait += pas;
+  g.phase += dt * (tr.echelle ? 8.5 : 9);
+  const k = Math.min(1, reste / tr.longueur);
+  const dx = (tr.vers.x - tr.de.x) / tr.longueur;
+  const dz = (tr.vers.z - tr.de.z) / tr.longueur;
+  const x = tr.de.x + (tr.vers.x - tr.de.x) * k;
+  const z = tr.de.z + (tr.vers.z - tr.de.z) * k;
+  let y: number;
+  if (tr.echelle) {
+    // Sur les barreaux, exactement dans l'axe de l'échelle : face à la paroi (il regarde vers le haut, à la montée
+    // comme à la descente), couché le long de la pente.
+    y = hauteurEchelle(x, z, dx, dz);
+    const monte = hauteurTerrain(tr.vers.x, tr.vers.z) > hauteurTerrain(tr.de.x, tr.de.z) ? 1 : -1;
+    const pente = Math.atan2(Math.abs(hauteurTerrain(x + dx * 1.5, z + dz * 1.5) - hauteurTerrain(x - dx * 1.5, z - dz * 1.5)), 3);
+    joueur.grimper(x, y, z, Math.atan2(dx * monte, dz * monte), pente, g.phase);
+  } else {
+    y = hauteurTerrain(x, z);
+    joueur.montrerAPied(x, y, z, Math.atan2(dx, dz), g.phase, 1, 0, temps);
+  }
+  joueur.x = x;
+  joueur.z = z;
+  joueur.y = y;
+  joueur.placerCamera(camera, x, y + 1.6, z, 8);
+  if (i === g.troncons.length - 1 && k >= 1) {
+    grimpe = null;
+    joueur.placer(tr.vers.x, tr.vers.z, joueur.lacet);
+    sons.atterrissage();
+    if (g.auCol && !lacDecouvert) {
+      lacDecouvert = true;
+      ui.toast('Le col ! De l’autre côté, le cratère est plein d’arbres : un sentier s’enfonce dans le bois. Le lac doit être au bout.', 'succes', { icone: '🌋' });
+    }
+    void sauvegarder(true);
+  }
+  return [x, z];
+}
+
+/** Le joueur pose une échelle : il lance le rouleau, et elle se déroule le long de la paroi. */
+let pose: { t: number; de: Point; vers: Point } | null = null;
+const DUREE_POSE = 4.2;
+
+function commencerPose(): void {
+  pose = { t: 0, de: ECHELLE.pied, vers: ECHELLE.colMer };
+  ui.indice(null);
+  sons.bouton();
+}
+
+function majPose(dt: number): [number, number] {
+  const a = pose!;
+  a.t += dt;
+  const k = Math.min(1, a.t / DUREE_POSE);
+  const longueur = Math.hypot(a.vers.x - a.de.x, a.vers.z - a.de.z);
+  const dx = (a.vers.x - a.de.x) / longueur;
+  const dz = (a.vers.z - a.de.z) / longueur;
+  // (Il se tient un pas en arrière du premier pieu, face à la paroi.)
+  const x = a.de.x - dx * 0.9;
+  const z = a.de.z - dz * 0.9;
+  const y = hauteurTerrain(x, z);
+  joueur.x = x;
+  joueur.z = z;
+  joueur.y = y;
+  joueur.lancerCorde(x, y, z, Math.atan2(dx, dz), k);
+  // L'échelle part de ses mains au moment du lancer, et se déroule jusqu'à l'autre bout.
+  const deroule = Math.min(1, Math.max(0, (k - 0.2) / 0.68));
+  monde.deroulerEchelle(deroule * deroule * (3 - 2 * deroule));
+  // La caméra se place de côté, pour qu'on la voie filer le long de la paroi.
+  const vise = Math.atan2(-dx, -dz) + 0.5;
+  joueur.lacet += Math.atan2(Math.sin(vise - joueur.lacet), Math.cos(vise - joueur.lacet)) * Math.min(1, dt * 3);
+  joueur.placerCamera(camera, x + dx * 3, y + 2.2, z + dz * 3, 9);
+  if (k >= 1) {
+    pose = null;
+    if (partie && !partie.outils.includes('echelle-dehors')) partie.outils.push('echelle-dehors');
+    monde.poserEchelles(echellesPosees(partie));
+    joueur.placer(x, z, joueur.lacet);
+    sons.atterrissage();
+    ui.toast('L’échelle est posée, bien arrimée à ses pieux. Elle restera là : E pour grimper jusqu’au col.', 'succes', { icone: '🪜' });
+    void sauvegarder(true);
+  }
+  return [x, z];
+}
+
 function commencerAscension(monte: boolean): void {
   ascension = { t: 0, monte, fait: false };
   ui.indice(null);
@@ -2010,7 +2241,6 @@ function majRemorquage(dt: number): void {
   bateau = null;
   joueur.placer(PONTON.x, PONTON.z2 - 4, Math.PI);
   joueur.perso.groupe.visible = true;
-  joueur.sortirCanne(false, true);
   const voile = el('sommeil');
   voile.classList.remove('actif');
   // (Le voile se rallume en douceur : la bouée y reste le temps qu'il s'efface, puis on remet le « 💤 » de la sieste.)
@@ -2020,7 +2250,6 @@ function majRemorquage(dt: number): void {
 }
 
 function commencerSieste(): void {
-  joueur.sortirCanne(false, true);
   sieste = { t: 0, dormi: false, retour: { x: joueur.x, z: joueur.z } };
   ui.indice(null);
   el('sommeil').classList.add('actif');
@@ -2061,6 +2290,9 @@ function majSieste(dt: number): void {
   }
 }
 
+/** Là où le pont porte le joueur, à bord. */
+const _aBord = new THREE.Vector3();
+
 function commencerPeche(remous: Remous | null): void {
   // Le pêcheur du bord tient à son coin : trop près de lui, il fait signe d'aller voir ailleurs.
   if (pecheurDuBord.garde(bateau ? bateau.x : joueur.x, bateau ? bateau.z : joueur.z)) {
@@ -2079,8 +2311,15 @@ function commencerPeche(remous: Remous | null): void {
 }
 
 function lancerPeche(remous: Remous | null): void {
-  if (poidsPorte(partie!) >= capaciteSac(partie!) * 0.98) {
-    ui.toast('Ton sac est plein : les poissons seront relâchés. Va les vendre au restaurant !', 'erreur', { icone: sacDe(partie!).icone });
+  {
+    const j = jaugeSac();
+    if (placeLibre(partie!, bateau?.modele.id ?? null) <= j.capacite * 0.02) {
+      ui.toast(
+        bateau ? 'Plus de place à bord : les poissons seront relâchés. Va les vendre au restaurant !' : 'Tu ne peux rien porter de plus : les poissons seront relâchés. Va les vendre au restaurant !',
+        'erreur',
+        { icone: j.icone },
+      );
+    }
   }
   const base = new THREE.Vector3(joueur.x, joueur.y, joueur.z);
   let lacet = joueur.lacet;
@@ -2100,6 +2339,28 @@ function lancerPeche(remous: Remous | null): void {
   }
   joueur.perso.groupe.visible = false;
   peche.demarrer(base, lacet);
+}
+
+/** Le chat ne mange que les petits poissons : pas plus de ce poids, en kilos. */
+const POIDS_MAX_POUR_LE_CHAT = 0.6;
+
+/** Le plus petit poisson du seau, s'il est assez petit pour le chat (son rang dans l'inventaire), ou -1. */
+function petitPoissonPourLeChat(): number {
+  let rang = -1;
+  partie?.inventaire.forEach((p, i) => {
+    if (p.poids <= POIDS_MAX_POUR_LE_CHAT && (rang < 0 || p.poids < partie!.inventaire[rang].poids)) rang = i;
+  });
+  return rang;
+}
+
+function donnerAuChat(rang: number): void {
+  const [poisson] = partie!.inventaire.splice(rang, 1);
+  if (!poisson) return;
+  faune.chat.nourrir(Math.min(0.34, Math.max(0.14, longueurAffichee(poisson.poids) * 0.5)));
+  sons.ronron();
+  ui.toast(`Le chat se régale (${especeParId(poisson.id)?.nom ?? 'un petit poisson'}) et ronronne de plaisir.`, 'succes', { icone: '🐈' });
+  rafraichirAffichage();
+  void sauvegarder(true);
 }
 
 function interactions(): void {
@@ -2166,6 +2427,7 @@ function interactions(): void {
   const presConcours = Math.hypot(joueur.x - CONCOURS.x, joueur.z - CONCOURS.z) < CONCOURS.rayon + 2.2;
   const presExploration = Math.hypot(joueur.x - EXPLORATION.x, joueur.z - EXPLORATION.z) < EXPLORATION.rayon + 2.6;
   const presProjets = Math.hypot(joueur.x - PANNEAU_PROJETS.x, joueur.z - PANNEAU_PROJETS.z) < 2.4;
+  const presAquarium = ILE.aquarium && dansAquarium(joueur.x, joueur.z, 3.2);
   const village = etatVillage();
   // Devant la barrière du ponton, tant qu'elle est fermée.
   const devantBarriere = !village.ponton && Math.hypot(joueur.x - PONTON.x, joueur.z - PONTON.z1) < 3.2;
@@ -2219,9 +2481,41 @@ function interactions(): void {
   }
 
   // Le phare : on entre par la porte de la tour pour monter sur la galerie, et l'on redescend de même.
+  // La grande île : l'échelle de corde du volcan, du pied de la paroi au col. Le joueur la pose lui-même la première
+  // fois ; ensuite elle reste en place. (Du col au lac, on marche.)
+  {
+    const ecart = (p: Point) => Math.hypot(joueur.x - p.x, joueur.z - p.z);
+    const ici = { x: joueur.x, z: joueur.z };
+    if (ecart(ECHELLE.pied) < 3.6) {
+      if (!partie || !aLesEchelles(partie)) {
+        ui.indice('La paroi est bien trop raide pour grimper… Il faudrait une échelle de corde : l’étal d’exploration du village en vend.');
+      } else if (!ILE.echelleDehors) {
+        ui.indice('E : lancer l’échelle de corde et la dérouler jusqu’au col');
+        if (entrees.appuye('KeyE')) commencerPose();
+      } else {
+        ui.indice('E : grimper à l’échelle de corde, jusqu’au col');
+        if (entrees.appuye('KeyE')) commencerGrimpe([ici, ECHELLE.pied, ECHELLE.colMer, COL_COTE_LAC], 1, true);
+      }
+      return;
+    }
+    if (ILE.echelleDehors && ecart(ECHELLE.colMer) < 4.2) {
+      ui.indice('E : redescendre l’échelle de corde, vers la plage');
+      if (entrees.appuye('KeyE')) commencerGrimpe([ici, ECHELLE.colMer, ECHELLE.pied], 1, false);
+      return;
+    }
+  }
   if (ILE.phare && (ILE.enHautDuPhare || Math.hypot(joueur.x - PORTE_PHARE.x, joueur.z - PORTE_PHARE.z) < 2.3)) {
     ui.indice(ILE.enHautDuPhare ? 'E : redescendre du phare' : 'E : entrer dans le phare et monter tout en haut');
     if (entrees.appuye('KeyE')) commencerAscension(!ILE.enHautDuPhare);
+    return;
+  }
+
+  // Tout près du chat, avec un petit poisson dans le seau : on peut le lui donner.
+  const friandise = petitPoissonPourLeChat();
+  if (friandise >= 0 && !presCoffre && !presBouteille && faune.chat.aPortee(joueur.x, joueur.z)) {
+    const poisson = partie!.inventaire[friandise];
+    ui.indice(`E : donner un petit poisson au chat (${especeParId(poisson.id)?.nom ?? 'poisson'}, ${formaterPoids(poisson.poids)})`);
+    if (entrees.appuye('KeyE')) donnerAuChat(friandise);
     return;
   }
 
@@ -2280,6 +2574,13 @@ function interactions(): void {
   } else if (presProjets) {
     ui.indice('E : le panneau des projets de l’île (grands travaux à financer)');
     if (entrees.appuye('KeyE')) ouvrirProjets();
+  } else if (presAquarium) {
+    if (pavillon.enChantier) {
+      ui.indice(`L’aquarium est en chantier : encore ${Math.ceil(pavillon.resteDuChantier)} secondes de travaux`);
+    } else {
+      ui.indice(`E : l’aquarium public (${partie!.aquarium.length} / ${PLACES_AQUARIUM} poissons · 🪙 ${formaterArgent(recetteAquarium(partie!))} par jour)`);
+      if (entrees.appuye('KeyE')) ouvrirBassin();
+    }
   } else if (presExploration) {
     if (village.exploration) {
       ui.indice('E ou clic sur l’exploratrice : l’étal d’exploration (appareils photo, pelle)');
@@ -2352,7 +2653,7 @@ function majJeu(dt: number): void {
   }
   sons.definirNuit(nuit);
   // L'aquarium public verse sa recette chaque matin, à l'ouverture.
-  if (construit(p, 'aquarium') && p.jour > p.jourAquarium && p.heure >= OUVERTURE_AQUARIUM && p.heure < 20) {
+  if (construit(p, 'aquarium') && !pavillon.enChantier && p.jour > p.jourAquarium && p.heure >= OUVERTURE_AQUARIUM && p.heure < 20) {
     p.jourAquarium = p.jour;
     const recette = recetteAquarium(p);
     if (recette > 0) {
@@ -2360,7 +2661,7 @@ function majJeu(dt: number): void {
       sons.piece();
       ui.toast(`L’aquarium a ouvert ses portes : les visiteurs se pressent devant tes poissons. +${formaterArgent(recette)} pièces`, 'succes', { icone: '🐠' });
       rafraichirAffichage();
-    }
+    } else ui.toast('L’aquarium a ouvert ses portes, mais son bassin est vide : pas de visiteurs. Apporte-lui des poissons !', '', { icone: '🐠' });
   }
   chronoSauvegarde += dt;
   if (chronoSauvegarde > (enReseau ? INTERVALLE_SAUVEGARDE_RESEAU : INTERVALLE_SAUVEGARDE) && peche.etat !== 'combat') {
@@ -2381,6 +2682,11 @@ function majJeu(dt: number): void {
     // À pied, on peut marcher canne en main (ZQSD), même pendant l'attente ou le combat.
     if (!bateau && peche.peutMarcher && joueur.marcherEnPechant(dt, entrees, peche.lacet)) {
       peche.suivre(joueur.x, joueur.y, joueur.z);
+    }
+    // En bateau, le pêcheur est porté par le pont : la vue monte, descend et penche un peu avec les vagues.
+    if (bateau) {
+      const place = bateau.pointDuPont(bateau.poste.x, bateau.pontY, bateau.poste.z, _aBord);
+      peche.porter(place.x, place.y, place.z, bateau.haut);
     }
     peche.maj(dt, temps);
     return;
@@ -2435,6 +2741,10 @@ function majJeu(dt: number): void {
   let cz: number;
   if (transfert) {
     [cx, cz] = majTransfert(dt);
+  } else if (grimpe) {
+    [cx, cz] = majGrimpe(dt);
+  } else if (pose) {
+    [cx, cz] = majPose(dt);
   } else if (bateau) {
     const idBateau = bateau.modele.id;
     const moteur = estAMoteur(idBateau);
@@ -2468,6 +2778,19 @@ function majJeu(dt: number): void {
       }
     }
     bateau.maj(temps);
+    // Il retombe d'un saut sur une vague : une gerbe de chaque côté de l'étrave.
+    if (bateau.amerri > 0) {
+      const avance = bateau.modele.longueur * 0.25;
+      const ecart = bateau.modele.largeur * 0.45;
+      for (const cote of [-1, 1]) {
+        gouttes.gerbe(
+          bateau.x + Math.sin(bateau.angle) * avance + Math.cos(bateau.angle) * ecart * cote,
+          bateau.z + Math.cos(bateau.angle) * avance - Math.sin(bateau.angle) * ecart * cote,
+          0.5 + 0.9 * bateau.amerri,
+        );
+      }
+      bateau.amerri = 0;
+    }
     // Les rames : une petite gerbe quand la pelle entre dans l'eau, puis des rides tant qu'elle y traîne.
     chronoRames -= dt;
     for (const pale of bateau.pales) {
@@ -2516,11 +2839,12 @@ function majJeu(dt: number): void {
         }
       }
     }
-    const place = bateau.placePecheur();
-    // Le pilote rame ou tient la barre, selon le bateau.
+    // Le pilote est porté par le pont : il monte, descend et penche avec le bateau dans les vagues.
+    const place = bateau.pointDuPont(bateau.poste.x, bateau.pontY, bateau.poste.z, _aBord);
+    // Il rame ou tient la barre, selon le bateau.
     joueur.poserAuPoste(
       place.x,
-      bateau.pontY + bateau.groupe.position.y,
+      place.y,
       place.z,
       // Le rameur est assis dos à la marche ; le pilote d'un bateau à moteur regarde devant lui.
       bateau.angle + (bateau.poste.type === 'rame' ? Math.PI : 0),
@@ -2528,10 +2852,15 @@ function majJeu(dt: number): void {
       bateau.phaseRame,
       bateau.braquage,
       bateau.poignees(),
+      bateau.assiette,
     );
     cx = bateau.x;
     cz = bateau.z;
-    joueur.placerCamera(camera, cx, 1.6 + bateau.modele.hauteur, cz, 7 + bateau.modele.longueur * 1.1);
+    // La vue suit la houle, mais en plus doux que le bateau : elle monte et descend aux deux tiers, et ne penche
+    // qu'un peu avec le roulis. Assez pour sentir les vagues, pas assez pour fatiguer.
+    joueur.placerCamera(camera, cx, 1.6 + bateau.modele.hauteur + 0.65 * bateau.groupe.position.y, cz, 7 + bateau.modele.longueur * 1.1);
+    const versDroite = bateau.haut.x * Math.cos(joueur.lacet) - bateau.haut.z * Math.sin(joueur.lacet);
+    camera.rotation.z = -0.3 * Math.asin(Math.min(1, Math.max(-1, versDroite)));
   } else {
     joueur.majAPied(dt, entrees);
     // On ne traverse pas les passants : on se bouscule, chacun recule un peu.
@@ -2543,6 +2872,9 @@ function majJeu(dt: number): void {
         sons.bousculade();
       }
     }
+    // Ni le pêcheur du bord : lui ne cède pas, on le contourne.
+    const gene = pecheurDuBord.heurter(joueur.x, joueur.y, joueur.z);
+    if (gene) joueur.decaler(gene.nx * gene.ecart, gene.nz * gene.ecart);
     // Traces de pas : seulement sur le sable sec ou mouillé, pas sur l'herbe ni sur le ponton.
     if (joueur.pas && !surPonton(joueur.pas.x, joueur.pas.z) && hauteurTerrain(joueur.pas.x, joueur.pas.z) < 0.04) {
       // Les pieds dans l'eau : chaque pas fait gicler des gouttes et laisse un rond à la surface,
@@ -2582,7 +2914,7 @@ function majJeu(dt: number): void {
   monde.suivreOmbres(cx, cz);
   ui.zone(NOMS_ZONES[zoneDe(cx, cz)]);
   if (photo) majPhoto(dt);
-  else if (!transfert) interactions();
+  else if (!transfert && !grimpe && !pose) interactions();
 }
 
 function redimensionner(): void {
@@ -2664,7 +2996,8 @@ function boucle(maintenant: number): void {
     passants.maj(dt);
     pecheurDuBord.maj(dt, bateau ? bateau.x : joueur.x, bateau ? bateau.z : joueur.z);
     crabes.maj(dt, joueur.x, joueur.z);
-    voilier.maj(dt);
+    voilier.maj(dt, bateau ? bateau.x : joueur.x, bateau ? bateau.z : joueur.z, temps);
+    caseyeur.maj(dt, bateau ? bateau.x : joueur.x, bateau ? bateau.z : joueur.z, temps);
     avions.maj(dt);
     drapeau.maj(dt);
     monde.majMaison(joueur.x, joueur.z, camera);
@@ -2736,6 +3069,13 @@ function boucle(maintenant: number): void {
     traces.maj(dt);
     for (const v of vendeurs) v.maj(dt, joueur.x, joueur.z);
     aquarium.maj(temps, camera);
+    if ((bateau?.modele.id ?? null) !== bordAffiche) afficherSac();
+    visiteurs.maj(dt, partie?.heure ?? 12, !!partie && construit(partie, 'aquarium') && !pavillon.enChantier, partie?.aquarium.length ?? 0);
+    if (pavillon.maj(dt, temps, joueur.x, joueur.z, sons) && partie) {
+      // Le chantier est fini : on inaugure.
+      sons.badge();
+      ui.annonce('🐠', 'Nouveau sur l’île !', 'L’aquarium public', 'Il est ouvert ! Va y déposer tes poissons (touche E devant le pavillon) : chaque matin, il te verse la recette des visiteurs.');
+    }
     // Les poissons sortent à leurs heures : les bancs suivent l'heure du jeu.
     if (partie) bancs.heure = partie.heure;
     bancs.maj(dt);
@@ -2801,6 +3141,8 @@ function boucle(maintenant: number): void {
     if (entrees.appuye('KeyE')) atelier.fermer();
   } else if (mode === 'projets') {
     if (entrees.appuye('KeyE')) projets.fermer();
+  } else if (mode === 'bassin') {
+    if (entrees.appuye('KeyE')) bassin.fermer();
   } else if (mode === 'exploration') {
     if (entrees.appuye('KeyE')) exploration.fermer();
   } else if (mode === 'album') {
@@ -2869,6 +3211,8 @@ Object.assign(window, {
     },
     ile: ILE,
     pecheurDuBord,
+    voilier,
+    caseyeur,
     interieur,
     get partie() {
       return partie;
@@ -2896,11 +3240,15 @@ Object.assign(window, {
     camera,
     obstacles: OBSTACLES,
     hauteurTerrain,
+    echelle: ECHELLE,
+    grandeIle: GRANDE_ILE,
     sol: hauteurSol,
     tirer: tirerPoisson,
     rendu,
     scene,
     aquarium,
+    pavillon,
+    visiteurs,
     traces,
     bateau: () => bateau,
     quitterBateau: () => {
@@ -2912,6 +3260,7 @@ Object.assign(window, {
     pieuvre,
     ouvrirGrimoire,
     ouvrirChantier,
+    ouvrirTailleur,
     legendes: LEGENDES,
     bancs,
     especes: ESPECES,

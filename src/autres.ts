@@ -133,6 +133,7 @@ class Autre {
       this.perso.definirChapeau(e.allure[0] as StyleChapeau);
       this.perso.definirCanne(e.allure[1], e.allure[2]);
       this.perso.definirLunettes(e.allure[3] === 'pro' ? 'pro' : e.allure[3] === 'simples' ? 'simples' : 'aucune');
+      this.perso.definirSac(e.allure[4] ?? 'seau');
     }
     this.majBateaux(e, dt, temps);
 

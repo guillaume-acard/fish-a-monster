@@ -435,7 +435,7 @@ export class Interface {
   private infoHeure = el('info-heure');
   private ongletInventaire: OngletInventaire = 'seau';
   private dernierePartie: Partie | null = null;
-  private dernierPoids = { porte: 0, capacite: 1 };
+  private dernierPoids = { porte: 0, capacite: 1, note: '' };
   private elIndice = el('indice');
   private elAlerte = el('alerte');
   private toasts = el('toasts');
@@ -497,8 +497,8 @@ export class Interface {
   }
 
   /** Poids de poisson porté, sur la capacité du sac (en rouge quand il est presque plein). */
-  sac(porte: number, capacite: number, icone: string, prises: { id: string; poids: number; prix: number }[] = []): void {
-    const cle = `${icone}|${porte}|${capacite}|${prises.length}`;
+  sac(porte: number, capacite: number, icone: string, prises: { id: string; poids: number; prix: number }[] = [], note = ''): void {
+    const cle = `${icone}|${porte}|${capacite}|${prises.length}|${note}`;
     if (cle === this.cleSeau) return;
     this.cleSeau = cle;
     const part = capacite > 0 ? Math.min(1, porte / capacite) : 0;
@@ -524,7 +524,7 @@ export class Interface {
         <span class="seau-icone">${icone}</span>
         <div class="seau-jauge"><div style="width:${(part * 100).toFixed(0)}%"></div><b${jauge.length > 15 ? ' class="long"' : ''}>${jauge}</b></div>
         ${prises.length ? `<span class="seau-valeur">🪙 ${formaterArgent(valeur)}</span>` : ''}
-      </div>`;
+      </div>${note ? `<div class="seau-note">${note}</div>` : ''}`;
     this.elSeau.classList.toggle('plein', porte >= capacite * 0.9);
   }
 
@@ -891,16 +891,16 @@ export class Interface {
       const bouton = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-onglet]');
       if (!bouton || !this.dernierePartie) return;
       this.ongletInventaire = bouton.dataset.onglet as OngletInventaire;
-      this.montrerInventaire(this.dernierePartie, this.dernierPoids.porte, this.dernierPoids.capacite);
+      this.montrerInventaire(this.dernierePartie, this.dernierPoids.porte, this.dernierPoids.capacite, undefined, this.dernierPoids.note);
     });
   }
 
   /** `onglet` : pour l'ouvrir directement à cette page (sinon, là où on l'avait laissé). */
-  montrerInventaire(partie: Partie, porte = 0, capacite = 1, onglet?: OngletInventaire): void {
+  montrerInventaire(partie: Partie, porte = 0, capacite = 1, onglet?: OngletInventaire, note = ''): void {
     if (onglet) this.ongletInventaire = onglet;
     this.brancherInventaire();
     this.dernierePartie = partie;
-    this.dernierPoids = { porte, capacite };
+    this.dernierPoids = { porte, capacite, note };
     const onglets = `<div class="onglets">
       <button data-onglet="seau" class="${this.ongletInventaire === 'seau' ? 'actif' : ''}">🪣 Seau</button>
       <button data-onglet="collection" class="${this.ongletInventaire === 'collection' ? 'actif' : ''}">📖 Collection</button>
@@ -930,6 +930,7 @@ export class Interface {
       <div class="entete"><h2>🎒 Inventaire de ${echapper(partie.nom)}</h2><span>I ou Échap pour fermer</span></div>
       ${onglets}
       <h3>Mon seau (${partie.inventaire.length}) · ${formaterPoids(porte)} / ${formaterPoids(capacite)} · 🪙 ${formaterArgent(total)}</h3>
+      ${note ? `<div class="detail" style="margin:-4px 0 8px">${note}</div>` : ''}
       <div class="defilant seau-grille">${seau}</div>`;
     this.elInventaire.classList.remove('cache');
   }

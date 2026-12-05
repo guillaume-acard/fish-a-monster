@@ -5,7 +5,8 @@ import type { Zone } from './fish';
 import type { Entrees } from './input';
 import { MAT_COQUE_BORDEE, MAT_COQUE_LISSE, MAT_PEINT_DOUBLE, assembler, boite, boule, cylindre, piece, teinter } from './outils3d';
 import { TEMPETE, VENT, abriHoule, forceHoule, houleTempete } from './vent';
-import { BORD_MAX, GRAND_LARGE, ILE, LARGE_MAX, MONDE_MAX, PONTON, PONTONS, RAYON_RIVAGE, distanceIle, eloignement, estMarchable, surPonton, versLeLarge } from './world';
+import { horsLimite } from './ile';
+import { BORD_MAX, GRAND_LARGE, ILE, LARGE_MAX, MONDE_MAX, PONT, PONTON, PONTONS, RAYON_RIVAGE, distanceIle, eloignement, estMarchable, surPonton, versLeLarge } from './world';
 
 /** Distance au rivage (en plus de la demi-longueur du bateau) jusqu'à laquelle on peut descendre sur la plage. */
 const PORTEE_PLAGE = 5;
@@ -30,12 +31,40 @@ export interface ModeleBateau {
 export const MODELES = donnees.bateaux as ModeleBateau[];
 
 /** Place de chaque bateau le long du ponton. */
-const AMARRES: Record<string, { x: number; z: number; angle: number }> = {
-  kayak: { x: PONTON.x - 2.9, z: 72.5, angle: 0 },
-  canot: { x: PONTON.x - 4.2, z: 66, angle: 0 },
-  moteur: { x: PONTON.x + 4.7, z: 66, angle: 0 },
-  chalutier: { x: PONTON.x, z: PONTON.z2 + 4, angle: Math.PI / 2 },
-};
+/** La pesanteur qui ramène sur l'eau un bateau qui a sauté d'une vague (plus douce que la vraie : le saut se voit). */
+const PESANTEUR_SAUT = 7.5;
+
+/**
+ * Où chaque bateau est amarré. (Calculé au moment où on l'amarre, et non une fois pour toutes : le chalutier se
+ * range en travers au bout du ponton, et ce bout recule de 30 m quand le grand ponton est construit.)
+ */
+function amarre(id: string): { x: number; z: number; angle: number } {
+  switch (id) {
+    case 'kayak':
+      return { x: PONTON.x - 2.9, z: PONTON.z1 + 22.5, angle: 0 };
+    case 'canot':
+      return { x: PONTON.x - 4.2, z: PONTON.z1 + 16, angle: 0 };
+    case 'moteur':
+      return { x: PONTON.x + 4.7, z: PONTON.z1 + 16, angle: 0 };
+    case 'chalutier':
+      return { x: PONTON.x, z: PONTON.z2 + 4.5, angle: Math.PI / 2 };
+    default:
+      return { x: PONTON.x - 6, z: PONTON.z1 + 20, angle: 0 };
+  }
+}
+
+/** Les ouvrages de bois que les coques ne traversent pas : les pontons et le pont, vus de dessus (des rectangles). */
+function ouvrages(): { x1: number; x2: number; z1: number; z2: number }[] {
+  const liste = PONTONS.map((p) => ({
+    x1: p.x - p.demiLargeur,
+    x2: p.x + p.demiLargeur,
+    // (Côté plage, le ponton est prolongé : de toute façon la coque touche le fond avant d'y arriver.)
+    z1: Math.min(p.z1 - 4 * Math.sign(p.z2 - p.z1), p.z2),
+    z2: Math.max(p.z1 - 4 * Math.sign(p.z2 - p.z1), p.z2),
+  }));
+  liste.push({ x1: Math.min(PONT.x1, PONT.x2), x2: Math.max(PONT.x1, PONT.x2), z1: PONT.z - PONT.demiLargeur, z2: PONT.z + PONT.demiLargeur });
+  return liste;
+}
 
 const HAUT = new THREE.Vector3(0, 1, 0);
 
@@ -74,6 +103,8 @@ export interface BateauConstruit {
   volant: THREE.Object3D | null;
   /** La pagaie double du kayak, tenue à deux mains. */
   pagaie: THREE.Group | null;
+  /** Où poser la glacière du bord (null : pas la place). */
+  cale: THREE.Vector3 | null;
 }
 
 /** La pagaie du kayak : demi-longueur (jusqu'au bout des pelles) et écart des mains par rapport au milieu. */
@@ -165,6 +196,8 @@ export function construireBateau(modele: ModeleBateau): BateauConstruit {
   let volant: THREE.Object3D | null = null;
   let pagaie: THREE.Group | null = null;
   let poste: Poste = { type: 'barre', x: 0, y: sol, z: -0.22 * L };
+  /** Où l'on cale la glacière du bord (rien sur le kayak : il n'a pas la place). */
+  let cale: THREE.Vector3 | null = null;
 
   const plancher = new THREE.ShapeGeometry(contour(0.9), 24);
   plancher.rotateX(-Math.PI / 2);
@@ -233,6 +266,7 @@ export function construireBateau(modele: ModeleBateau): BateauConstruit {
     }
     // Assis : les hanches à hauteur du banc, les jambes repliées vers l'avant.
     poste = { type: 'rame', x: 0, y: Y(zBanc, sol + 0.27) + 0.1 - 0.84, z: zBanc };
+    cale = new THREE.Vector3(0, sol + 0.02, -0.9);
     p.push(cylindre(0x8ecae6, 0.14, 0.24, 0.32, sol + 0.13, 0.95), boite(0x2a9d8f, 0.4, 0.2, 0.26, -0.3, sol + 0.11, 0.6));
     p.push(boite(0x1f7a6d, 0.42, 0.03, 0.28, -0.3, sol + 0.22, 0.6), piece(new THREE.TorusGeometry(0.07, 0.02, 5, 10), 0x555555, 0, Y(L * 0.44, haut + 0.1), L * 0.44));
   } else if (id === 'moteur') {
@@ -252,6 +286,7 @@ export function construireBateau(modele: ModeleBateau): BateauConstruit {
     );
     g.add(volant);
     poste = { type: 'barre', x: -0.3, y: sol, z: zc - 0.95 };
+    cale = new THREE.Vector3(0, Y(1.75, sol) + 0.02, 1.75);
     p.push(cylindre(0x222222, 0.02, 0.2, -0.3, sol + 0.92, zc - 0.34, 1.2));
     for (const s of [-1, 1]) p.push(boite(0xcccccc, 0.04, 0.6, 0.04, s * l * 0.3, sol + 1.15, zc + 0.3, -0.3));
     p.push(boite(0xcccccc, l * 0.6 + 0.04, 0.04, 0.04, 0, sol + 1.43, zc + 0.215, -0.3));
@@ -325,6 +360,7 @@ export function construireBateau(modele: ModeleBateau): BateauConstruit {
     volant.add(assembler(roue));
     g.add(volant);
     poste = { type: 'barre', x: 0, y: sol, z: zBarre - 0.6 };
+    cale = new THREE.Vector3(0, Y(4.05, sol) + 0.02, 4.05);
 
     // Garde-corps le long des bords droits et à l'arrière.
     const x = l * 0.47;
@@ -349,11 +385,58 @@ export function construireBateau(modele: ModeleBateau): BateauConstruit {
   // Recto verso : l'intérieur du bordage se voit aussi (sinon on verrait à travers la coque).
   // (Le canot et le chalutier sont en bois, bordés à clin ; le kayak et le bateau à moteur ont une coque lisse.)
   g.add(assembler(p, id === 'canot' || id === 'chalutier' ? MAT_COQUE_BORDEE : MAT_COQUE_LISSE));
-  return { groupe: g, poste, rames, volant, pagaie };
+  return { groupe: g, poste, rames, volant, pagaie, cale };
 }
 
 const _dame = new THREE.Vector3();
+/**
+ * Le conteneur à poisson qui reste à bord : la glacière (canot et plus gros), le grand bac à glace arrimé sur le
+ * pont (bateau à moteur et chalutier) ou le caisson frigorifique du chalutier. Son origine est au milieu de sa base.
+ */
+function creerConteneurDeBord(id: string): THREE.Mesh | null {
+  const blanc = 0xf1f5f9;
+  const bleu = 0x2a7fb8;
+  const noir = 0x1b1b1b;
+  const p: THREE.BufferGeometry[] = [];
+  if (id === 'glaciere') {
+    p.push(boite(blanc, 0.72, 0.34, 0.42, 0, 0.2, 0), boite(bleu, 0.75, 0.07, 0.45, 0, 0.4, 0), boite(0x1f6a9c, 0.3, 0.02, 0.2, 0, 0.44, 0));
+    for (const s of [-1, 1]) p.push(boite(noir, 0.03, 0.05, 0.2, s * 0.375, 0.28, 0), boite(noir, 0.1, 0.03, 0.05, s * 0.26, 0.015, 0.14), boite(noir, 0.1, 0.03, 0.05, s * 0.26, 0.015, -0.14));
+    p.push(boite(0xc9ccd1, 0.06, 0.07, 0.02, 0, 0.36, 0.225));
+  } else if (id === 'chariot') {
+    // Le grand bac isotherme : des parois épaisses à nervures, un couvercle bombé, deux sangles orange et des patins.
+    p.push(boite(blanc, 1.15, 0.58, 0.72, 0, 0.37, 0), boite(bleu, 1.2, 0.09, 0.77, 0, 0.705, 0), boite(0x1f6a9c, 0.9, 0.03, 0.5, 0, 0.76, 0));
+    for (const x of [-0.38, 0, 0.38]) p.push(boite(0xdfe6ec, 0.05, 0.5, 0.74, x, 0.37, 0));
+    for (const s of [-1, 1]) {
+      p.push(boite(0xf4a261, 0.06, 0.012, 0.79, s * 0.3, 0.756, 0), boite(0xf4a261, 0.06, 0.6, 0.012, s * 0.3, 0.45, 0.392), boite(0xf4a261, 0.06, 0.6, 0.012, s * 0.3, 0.45, -0.392));
+      p.push(boite(noir, 1.1, 0.08, 0.1, 0, 0.04, s * 0.25), boite(noir, 0.04, 0.07, 0.3, s * 0.6, 0.5, 0));
+    }
+    p.push(cylindre(noir, 0.03, 0.03, 0.5, 0.14, 0.37, Math.PI / 2));
+  } else if (id === 'caisson') {
+    // Le caisson frigorifique : des tôles nervurées, des montants d'angle, une porte à l'arrière avec sa barre de
+    // fermeture, et le groupe froid à l'avant (grille et ventilateur).
+    const L = 1.7;
+    const H = 1.5;
+    const P = 1.25;
+    p.push(boite(0xe9eef2, L, H, P, 0, 0.12 + H / 2, 0), boite(bleu, L + 0.02, 0.16, P + 0.02, 0, 0.12 + H * 0.72, 0));
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) p.push(boite(0x9aa5ad, 0.08, H + 0.04, 0.08, sx * (L / 2), 0.12 + H / 2, sz * (P / 2)));
+      for (let z = -0.45; z <= 0.46; z += 0.18) p.push(boite(0xd3dbe2, 0.02, H - 0.2, 0.05, sx * (L / 2 + 0.008), 0.12 + H / 2, z));
+      p.push(boite(noir, 0.12, 0.12, P + 0.1, sx * 0.6, 0.06, 0));
+    }
+    p.push(boite(0x9aa5ad, L + 0.08, 0.06, P + 0.08, 0, 0.12 + H + 0.02, 0));
+    // La porte (vers l'arrière du bateau, là où se tient le pêcheur).
+    p.push(boite(0xd3dbe2, 0.02, H - 0.1, 0.02, 0, 0.12 + H / 2, -P / 2 - 0.01), boite(0x777f86, 0.03, H - 0.3, 0.03, 0.2, 0.12 + H / 2, -P / 2 - 0.03), boite(noir, 0.16, 0.04, 0.04, 0.2, 0.75, -P / 2 - 0.05));
+    // Le groupe froid.
+    p.push(boite(0x9aa5ad, 1.0, 0.6, 0.14, 0, 0.12 + H - 0.4, P / 2 + 0.07), cylindre(noir, 0.2, 0.03, -0.22, 0.12 + H - 0.4, P / 2 + 0.15, Math.PI / 2));
+    for (let y = -0.2; y <= 0.21; y += 0.08) p.push(boite(0x5d666d, 0.36, 0.02, 0.02, 0.26, 0.12 + H - 0.4 + y, P / 2 + 0.15));
+  } else return null;
+  const m = assembler(p);
+  m.castShadow = true;
+  return m;
+}
+
 const _pale = new THREE.Vector3();
+const _vertical = new THREE.Vector3(0, 1, 0);
 
 export class Bateau {
   groupe: THREE.Group;
@@ -375,6 +458,9 @@ export class Bateau {
   private volant: THREE.Object3D | null;
   private pagaie: THREE.Group | null;
   private pagaieTouchait = [false, false];
+  private cale: THREE.Vector3 | null;
+  private conteneur: THREE.Mesh | null = null;
+  private idConteneur: string | null = null;
   private volantRepos = 0;
 
   constructor(public modele: ModeleBateau) {
@@ -385,8 +471,24 @@ export class Bateau {
     this.rames = construit.rames;
     this.volant = construit.volant;
     this.pagaie = construit.pagaie;
+    this.cale = construit.cale;
     this.volantRepos = this.volant?.rotation.z ?? 0;
     this.amarrer();
+  }
+
+  /** Embarque (ou débarque, avec null) la glacière du bord : celle que ce bateau peut porter. */
+  definirConteneur(id: string | null): void {
+    if (id === this.idConteneur) return;
+    this.idConteneur = id;
+    if (this.conteneur) {
+      this.groupe.remove(this.conteneur);
+      this.conteneur.geometry.dispose();
+    }
+    this.conteneur = id && this.cale ? creerConteneurDeBord(id) : null;
+    if (this.conteneur) {
+      this.conteneur.position.copy(this.cale!);
+      this.groupe.add(this.conteneur);
+    }
   }
 
   /** Panne sèche : le moteur ne répond plus (le bateau court sur son erre, puis s'arrête). */
@@ -395,7 +497,7 @@ export class Bateau {
   bonusMoteur = 0;
 
   amarrer(): void {
-    const place = AMARRES[this.modele.id] ?? { x: PONTON.x - 6, z: 70, angle: 0 };
+    const place = amarre(this.modele.id);
     this.x = place.x;
     this.z = place.z;
     this.angle = place.angle;
@@ -432,6 +534,31 @@ export class Bateau {
   }
 
   /** Position du pêcheur debout à l'arrière du bateau. */
+  /** La verticale du pont, dans le monde : droite par mer calme, penchée par le tangage et le roulis. */
+  readonly haut = new THREE.Vector3(0, 1, 0);
+  /** De combien le bateau penche (tangage, roulis et gîte), sans son cap : à appliquer à ce qui est à bord. */
+  readonly assiette = new THREE.Quaternion();
+  /** Le saut sur les vagues : la coque a-t-elle quitté l'eau, à quelle hauteur elle est, et sa vitesse verticale. */
+  enLAir = false;
+  private altitude = 0;
+  private chute = 0;
+  /** La hauteur de l'eau sous la coque à l'image d'avant, la vitesse à laquelle elle montait, et l'heure qu'il était. */
+  private surface = 0;
+  private monte = 0;
+  private instant = 0;
+  /** L'étrave qui pique après un saut (1 à l'impact, puis s'efface). */
+  private pique = 0;
+  /** Il vient de retomber sur l'eau avec cette force (0 à 1) : à celui qui dessine les gerbes de la remettre à zéro. */
+  amerri = 0;
+
+  /**
+   * Un point du bateau (dans son repère : x à tribord, y vers le haut, z vers la proue) placé dans le monde, là
+   * où les vagues l'ont porté : à l'avant, on monte et descend plus qu'au milieu.
+   */
+  pointDuPont(x: number, y: number, z: number, cible: THREE.Vector3): THREE.Vector3 {
+    return cible.set(x, y, z).applyQuaternion(this.groupe.quaternion).add(this.groupe.position);
+  }
+
   placePecheur(): { x: number; z: number } {
     const { x, z } = this.poste;
     return {
@@ -456,9 +583,55 @@ export class Bateau {
     return { x: this.x + Math.sin(this.angle) * d + dx * l, z: this.z + Math.cos(this.angle) * d + dz * l, dx, dz };
   }
 
+  /** Assez loin du rivage pour ne pas s'échouer ? (Le bateau entier, quel que soit son cap.) */
   private eauLibre(x: number, z: number): boolean {
-    if (distanceIle(x, z) < RAYON_RIVAGE + 2 + this.modele.longueur / 2) return false;
-    return !surPonton(x, z, 1 + this.modele.largeur / 2);
+    return distanceIle(x, z) >= RAYON_RIVAGE + 2 + this.modele.longueur / 2;
+  }
+
+  /**
+   * La coque touche-t-elle un ponton (ou le pont), à cette place et sous ce cap ? On la suit d'un bout à l'autre :
+   * une file de cercles larges comme le bateau, de la poupe à l'étrave — un chalutier en travers est long de
+   * douze mètres, pas un point. Renvoie de combien elle mord dans le bois, et dans quelle direction s'en dégager
+   * (ou null si elle ne touche rien).
+   */
+  private heurt(x: number, z: number, angle: number): { nx: number; nz: number; profondeur: number } | null {
+    const rayon = this.modele.largeur / 2 + 0.25;
+    const demi = Math.max(0, this.modele.longueur / 2 - this.modele.largeur / 2);
+    const cercles = Math.max(2, Math.ceil((demi * 2) / (this.modele.largeur * 0.8)) + 1);
+    const sx = Math.sin(angle);
+    const cz = Math.cos(angle);
+    let pire: { nx: number; nz: number; profondeur: number } | null = null;
+    for (const o of ouvrages()) {
+      for (let i = 0; i < cercles; i++) {
+        const t = -demi + (2 * demi * i) / (cercles - 1);
+        const px = x + sx * t;
+        const pz = z + cz * t;
+        // Le point de l'ouvrage le plus proche du centre du cercle.
+        const qx = Math.min(o.x2, Math.max(o.x1, px));
+        const qz = Math.min(o.z2, Math.max(o.z1, pz));
+        let dx = px - qx;
+        let dz = pz - qz;
+        let d = Math.hypot(dx, dz);
+        let profondeur = rayon - d;
+        if (profondeur <= 0) continue;
+        if (d < 1e-4) {
+          // Le centre est sous les planches : on ressort par le bord le plus proche.
+          const bords: [number, number, number][] = [[px - o.x1, -1, 0], [o.x2 - px, 1, 0], [pz - o.z1, 0, -1], [o.z2 - pz, 0, 1]];
+          const [dist, bx, bz] = bords.reduce((a, b) => (b[0] < a[0] ? b : a));
+          dx = bx;
+          dz = bz;
+          d = 1;
+          profondeur = rayon + dist;
+        }
+        if (!pire || profondeur > pire.profondeur) pire = { nx: dx / d, nz: dz / d, profondeur };
+      }
+    }
+    return pire;
+  }
+
+  /** Le bateau est-il pris dans un ponton ou échoué (après un chargement, ou quand le ponton vient d'être allongé) ? */
+  get coince(): boolean {
+    return !this.eauLibre(this.x, this.z) || this.heurt(this.x, this.z, this.angle) !== null;
   }
 
   /**
@@ -470,7 +643,8 @@ export class Bateau {
     const cote = (entrees.bas('KeyD', 'ArrowRight') ? 1 : 0) - (entrees.bas('KeyA', 'ArrowLeft') ? 1 : 0);
     this.vitesse += (avant * this.modele.vitesse * (1 + REGLAGES_BATEAUX.bonusVitesse) * (1 + this.bonusMoteur) - this.vitesse) * Math.min(1, dt * 1.3);
     const maniabilite = Math.min(1, Math.abs(this.vitesse) / 3) * Math.sign(this.vitesse);
-    const rotation = -cote * dt * 1.3 * maniabilite;
+    let rotation = -cote * dt * 1.3 * maniabilite;
+    const capAvant = this.angle;
     this.angle += rotation;
     this.gite += (cote * maniabilite * 0.12 - this.gite) * Math.min(1, dt * 3);
     this.braquage += (cote - this.braquage) * Math.min(1, dt * 5);
@@ -483,7 +657,7 @@ export class Bateau {
     const nx = this.x + Math.sin(this.angle) * this.vitesse * dt;
     const nz = this.z + Math.cos(this.angle) * this.vitesse * dt;
     let limite = false;
-    if (eloignement(nx, nz) > this.distanceMax && eloignement(nx, nz) > eloignement(this.x, this.z)) {
+    if (horsLimite(nx, nz, this.distanceMax) && eloignement(nx, nz) > eloignement(this.x, this.z)) {
       limite = true;
       this.vitesse *= 0.8;
     } else if (this.eauLibre(nx, nz)) {
@@ -498,13 +672,36 @@ export class Bateau {
     } else {
       this.vitesse *= 0.5;
     }
+    // Contre un ponton : la coque ne passe pas à travers le bois. Elle bute, glisse le long, et perd d'autant
+    // plus d'élan qu'elle arrive de face. (Si elle y est déjà prise, elle s'en dégage d'elle-même.)
+    for (let passe = 0; passe < 3; passe++) {
+      const h = this.heurt(this.x, this.z, this.angle);
+      if (!h) break;
+      // Virer sur place ne doit pas faire entrer l'étrave dans les planches : on rend d'abord le coup de barre.
+      if (passe === 0 && rotation !== 0 && !this.heurt(this.x, this.z, capAvant)) {
+        this.angle = capAvant;
+        rotation = 0;
+        this.vitesse *= 0.92;
+        continue;
+      }
+      const recul = Math.min(h.profondeur, 6 * dt + 0.02);
+      const rx = this.x + h.nx * recul;
+      const rz = this.z + h.nz * recul;
+      if (this.eauLibre(rx, rz) || !this.eauLibre(this.x, this.z)) {
+        this.x = rx;
+        this.z = rz;
+      }
+      // L'élan perdu : tout ce qui allait droit dans l'obstacle.
+      const versObstacle = -(Math.sin(this.angle) * h.nx + Math.cos(this.angle) * h.nz) * Math.sign(this.vitesse);
+      if (versObstacle > 0) this.vitesse *= 1 - Math.min(1, versObstacle) * 0.7;
+    }
     // Dans la tempête, le vent pousse le bateau de travers : les petits bien plus que les gros.
     if (TEMPETE.force > 0.05) {
       // (Le phare guide les bateaux : ils ne dérivent presque plus.)
       const derive = ((TEMPETE.force * (1.2 + 1.6 * VENT.rafale) * dt) / (1 + this.modele.longueur * 0.12)) * (ILE.phare ? 0.2 : 1);
       const dx = this.x + VENT.x * derive;
       const dz = this.z + VENT.z * derive;
-      if (this.eauLibre(dx, dz) && (eloignement(dx, dz) <= this.distanceMax || eloignement(dx, dz) <= eloignement(this.x, this.z))) {
+      if (this.eauLibre(dx, dz) && !this.heurt(dx, dz, this.angle) && (!horsLimite(dx, dz, this.distanceMax) || eloignement(dx, dz) <= eloignement(this.x, this.z))) {
         this.x = dx;
         this.z = dz;
       }
@@ -627,13 +824,56 @@ export class Bateau {
         roulis = Math.atan2(droite - gauche, 1.6) * 0.5;
       }
     }
-    this.groupe.position.set(this.x, Math.sin(phase) * 0.07 + allure * 0.05 + houle, this.z);
+    // Lancé à pleine vitesse, il décolle un instant de la crête qu'il vient de franchir : la vague se dérobe sous
+    // la coque plus vite qu'elle ne retombe. Il plane, le nez en l'air, puis retombe dans une gerbe.
+    const surface = Math.sin(phase) * 0.07 + allure * 0.05 + houle;
+    const dt = Math.min(0.05, Math.max(0, t - this.instant));
+    this.instant = t;
+    let cabre = 0;
+    if (dt > 0) {
+      const monte = (surface - this.surface) / dt;
+      if (this.enLAir) {
+        this.chute -= PESANTEUR_SAUT * dt;
+        this.altitude += this.chute * dt;
+        if (this.altitude <= surface) {
+          // Il retombe : plus la chute est rude, plus la gerbe est grosse, et l'étrave pique un instant.
+          const choc = Math.min(1, Math.max(0, (monte - this.chute) / 3.5));
+          this.amerri = Math.max(this.amerri, 0.35 + 0.65 * choc);
+          this.pique = Math.max(this.pique, 0.4 + 0.6 * choc);
+          this.enLAir = false;
+        }
+      } else if (
+        Math.abs(this.vitesse) > 7 &&
+        allure > 0.6 &&
+        this.monte > 0.7 &&
+        // (La surface ralentit sa montée plus fort que la pesanteur ne freinerait la coque : elle n'y colle plus.)
+        this.monte - monte > PESANTEUR_SAUT * dt + 0.02
+      ) {
+        this.enLAir = true;
+        this.altitude = this.surface;
+        // (Une petite coque légère s'envole mieux qu'un chalutier de douze mètres.)
+        const legerete = Math.min(1.15, Math.max(0.55, 7.5 / this.modele.longueur));
+        this.chute = Math.min(2.1, this.monte * 0.8 * legerete + 0.1) - PESANTEUR_SAUT * dt;
+        this.altitude += this.chute * dt;
+        if (this.altitude <= surface) this.enLAir = false;
+      }
+      this.monte = monte;
+      this.pique = Math.max(0, this.pique - dt * 2.4);
+    }
+    this.surface = surface;
+    if (!this.enLAir) this.altitude = surface;
+    else cabre = Math.min(0.14, (this.altitude - surface) * 0.3) - Math.max(-0.1, Math.min(0.1, this.chute * 0.035));
+    // (En l'air, il ne suit plus la pente de la vague.)
+    if (this.enLAir) tangage *= 0.35;
+    this.groupe.position.set(this.x, this.altitude, this.z);
     this.groupe.rotation.set(
-      Math.sin(phase * 0.8) * 0.025 - allure * 0.06 + tangage,
+      Math.sin(phase * 0.8) * 0.025 - allure * 0.06 + tangage - cabre + this.pique * 0.07 * Math.sin(this.pique * Math.PI),
       this.angle,
       Math.cos(phase) * 0.03 + this.gite + roulis,
       'YXZ',
     );
+    this.haut.set(0, 1, 0).applyQuaternion(this.groupe.quaternion);
+    this.assiette.setFromAxisAngle(_vertical, -this.angle).premultiply(this.groupe.quaternion);
   }
 }
 
@@ -661,6 +901,11 @@ export class Flotte {
 
   amarrerTout(): void {
     for (const b of this.bateaux) b.amarrer();
+  }
+
+  /** Ramène à leur amarre les bateaux pris dans un ponton ou échoués (sauf celui-ci : on est dedans, il se dégage seul). */
+  degager(sauf: Bateau | null = null): void {
+    for (const b of this.bateaux) if (b !== sauf && b.coince) b.amarrer();
   }
 
   /** Le bateau le plus proche dans lequel on peut monter depuis ce point. */

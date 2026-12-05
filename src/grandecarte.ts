@@ -1,8 +1,10 @@
 // La grande carte (touche M) : toute la mer autour de l'île, les zones de pêche, les distances où
 // les poissons rares commencent à mordre, les remous et les bancs repérés par le sonar.
 // À côté, une légende dit quels poissons vivent dans chaque zone : de quoi choisir son coin de pêche.
+import { VOLCAN, contourGrandeIle, contourVolcan } from './grandeile';
 import { CHANCES, ESPECES, ORDRE_RARETES, RARETES, type Rarete, type Zone } from './fish';
 import { dessinerBateau, dessinerBouteille, dessinerLegende, dessinerPecheur, dessinerPoissonSonar, dessinerTresor, teinteZone, type VueCarte } from './minimap';
+import { dessinerIcone, prechargerIcones } from './icones';
 import type { Partie } from './save';
 import type { Bancs } from './shoals';
 import { el } from './ui';
@@ -35,7 +37,7 @@ import {
   contourIle,
   distanceIle,
   eloignement,
-  formeIle,
+  rayonIle,
   rayonZone,
   zoneDe,
 } from './world';
@@ -46,7 +48,9 @@ const CONTOUR_SABLE = contourIle(0);
 
 const TAILLE = 560;
 /** Jusqu'où l'on peut zoomer (8 = on voit un huitième de la largeur de la mer). */
-const ZOOM_MAX = 12;
+const ZOOM_MAX = 16;
+/** Jusqu'où va la carte, depuis l'île du départ : assez loin pour montrer la grande île du sud et son cratère. */
+const ETENDUE = 1610;
 const ZONES: { zone: Zone; couleur: string; ou: string }[] = [
   { zone: 'bord', couleur: '#3fc4d6', ou: `du rivage jusqu'à ${BORD_MAX - RAYON_RIVAGE} m` },
   { zone: 'large', couleur: '#1c86c4', ou: `de ${BORD_MAX - RAYON_RIVAGE} à ${LARGE_MAX - RAYON_RIVAGE} m du rivage` },
@@ -66,6 +70,8 @@ export class GrandeCarte {
   private pointe = '';
   /** Le zoom (1 = toute la mer) et le point du monde affiché au milieu de la carte. */
   private zoom = 1;
+  /** La carte vient d'être ouverte : à la prochaine image, on choisit son cadrage d'après où est le joueur. */
+  private aCadrer = false;
   private foyer = { x: 0, z: 0 };
   /** Où est le joueur (pour que les boutons zooment sur lui), et le glissement de la carte en cours. */
   private joueur = { x: 0, z: 0 };
@@ -79,7 +85,7 @@ export class GrandeCarte {
    */
   private zoomer(facteur: number, pivot: { x: number; y: number } | null): void {
     const centre = TAILLE / 2;
-    const base = (centre - 6) / MONDE_MAX;
+    const base = (centre - 6) / ETENDUE;
     const avant = this.zoom;
     const apres = Math.min(ZOOM_MAX, Math.max(1, avant * facteur));
     if (apres === avant) return;
@@ -96,7 +102,7 @@ export class GrandeCarte {
 
   /** La carte ne sort pas de la mer : plus on zoome, plus on peut s'écarter du centre ; sans zoom, on y revient. */
   private borner(): void {
-    const marge = MONDE_MAX * (1 - 1 / this.zoom);
+    const marge = ETENDUE * (1 - 1 / this.zoom);
     const d = Math.hypot(this.foyer.x, this.foyer.z);
     if (d > marge) {
       const k = d > 0 ? marge / d : 0;
@@ -112,6 +118,7 @@ export class GrandeCarte {
   }
 
   ouvrir(partie: Partie, nomSonar: string, portee: number): void {
+    this.aCadrer = true;
     const legendeZones = ZONES.map(({ zone, couleur, ou }) => {
       const chances = CHANCES[zone];
       const total = ORDRE_RARETES.reduce((s, r) => s + chances[r], 0) || 1;
@@ -182,7 +189,7 @@ export class GrandeCarte {
     // Le zoom : la molette (autour du point sous le curseur), ou les deux boutons (autour du joueur au premier
     // zoom, puis autour du milieu de la carte). On repart toujours de la vue d'ensemble.
     // (Près de l'île, on l'ouvre un peu zoomée : la haute mer est vaste, l'île y paraîtrait minuscule.)
-    this.zoom = Math.hypot(this.joueur.x, this.joueur.z) < 400 ? 1.6 : 1;
+    this.zoom = 2.8;
     this.foyer = { x: 0, z: 0 };
     this.glisse = null;
     this.toile.addEventListener(
@@ -201,7 +208,7 @@ export class GrandeCarte {
     this.toile.addEventListener('mousemove', (e) => {
       if (!this.glisse) return;
       const cadre = this.toile.getBoundingClientRect();
-      const echelle = (((TAILLE / 2 - 6) / MONDE_MAX) * this.zoom * cadre.width) / TAILLE;
+      const echelle = (((TAILLE / 2 - 6) / ETENDUE) * this.zoom * cadre.width) / TAILLE;
       this.foyer.x += (e.clientX - this.glisse.x) / echelle;
       this.foyer.z += (e.clientY - this.glisse.y) / echelle;
       this.glisse = { x: e.clientX, y: e.clientY };
@@ -231,7 +238,13 @@ export class GrandeCarte {
     const centre = TAILLE / 2;
     this.joueur.x = vue.x;
     this.joueur.z = vue.z;
-    const echelle = ((centre - 6) / MONDE_MAX) * this.zoom;
+    if (this.aCadrer) {
+      // Près de l'île du départ, on l'ouvre zoomée (la mer est vaste, l'île y paraîtrait minuscule) ; au loin, en entier.
+      this.aCadrer = false;
+      this.zoom = Math.hypot(vue.x, vue.z) < 420 ? 2.8 : 1;
+      this.foyer = { x: 0, z: 0 };
+    }
+    const echelle = ((centre - 6) / ETENDUE) * this.zoom;
     const foyer = this.foyer;
     // Même orientation que la mini-carte : en haut, le large devant la plage de départ.
     const X = (x: number) => centre - (x - foyer.x) * echelle;
@@ -317,7 +330,7 @@ export class GrandeCarte {
       c.beginPath();
       for (let i = 0; i < 90; i++) {
         const a = (i / 90) * Math.PI * 2;
-        const r = rayon * formeIle(a);
+        const r = rayonIle(a, rayon);
         c.lineTo(X(Math.sin(a) * r), Y(Math.cos(a) * r));
       }
       c.closePath();
@@ -349,13 +362,22 @@ export class GrandeCarte {
       rond(ilot.x, ilot.z, ilot.rayon + 3, 'rgba(255,255,255,0.6)');
       rond(ilot.x, ilot.z, ilot.rayon, ilot.rocheux ? '#8d8f94' : '#f0dfa4');
     }
-    // La grande île du sud, au bord de la carte : on peut s'en approcher, pas y accoster.
-    for (const [marge, couleur] of [[8, 'rgba(255,255,255,0.6)'], [0, '#f0dfa4'], [-14, '#3f8f4a'], [-90, '#7d8086']] as const) {
+    // La grande île du sud, au bord de la carte : son rivage, sa plaine, le cône du volcan, et le lac du cratère.
+    const trace = (points: [number, number][], couleur: string) => {
       c.fillStyle = couleur;
       c.beginPath();
-      c.ellipse(X(GRANDE_ILE.x), Y(GRANDE_ILE.z), Math.max(0, (GRANDE_ILE.rayon + marge) * GRANDE_ILE.etirement * echelle), Math.max(0, (GRANDE_ILE.rayon + marge) * echelle), 0, 0, Math.PI * 2);
+      for (const [x, z] of points) c.lineTo(X(x), Y(z));
+      c.closePath();
       c.fill();
-    }
+    };
+    trace(contourGrandeIle(8), 'rgba(255,255,255,0.6)');
+    trace(contourGrandeIle(0), '#f0dfa4');
+    trace(contourGrandeIle(-14), '#3f8f4a');
+    trace(contourVolcan(VOLCAN.marche), '#7d8086');
+    trace(contourVolcan(VOLCAN.crete + 12), '#9a9ca1');
+    trace(contourVolcan(VOLCAN.crete - 6), '#6d7076');
+    trace(contourVolcan(VOLCAN.berge), '#5dae4a');
+    trace(contourVolcan(VOLCAN.lac), '#3fc4d6');
     c.strokeStyle = '#8a5a2b';
     c.lineWidth = 3;
     for (const ponton of PONTONS) {
@@ -371,17 +393,17 @@ export class GrandeCarte {
     c.font = '13px sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillText('🛒', X(BOUTIQUE.x), Y(BOUTIQUE.z));
-    c.fillText('👕', X(TAILLEUR.x), Y(TAILLEUR.z));
-    c.fillText('🍽️', X(RESTAURANT.x), Y(RESTAURANT.z));
-    c.fillText('⛵', X(CHANTIER.x), Y(CHANTIER.z));
-    c.fillText('🏆', X(CONCOURS.x), Y(CONCOURS.z) - 9);
-    c.fillText('📷', X(EXPLORATION.x), Y(EXPLORATION.z));
-    c.fillText('📋', X(PANNEAU_PROJETS.x), Y(PANNEAU_PROJETS.z) + 9);
-    if (ILE.phare) c.fillText('🗼', X(PHARE.x), Y(PHARE.z));
-    if (ILE.aquarium) c.fillText('🐠', X(AQUARIUM.x), Y(AQUARIUM.z));
-    c.fillText('🐟', X(ATELIER.x), Y(ATELIER.z));
-    c.fillText('🏠', X(MAISON.x), Y(MAISON.z));
+    dessinerIcone(c, '🛒', X(BOUTIQUE.x), Y(BOUTIQUE.z), 17);
+    dessinerIcone(c, '👕', X(TAILLEUR.x), Y(TAILLEUR.z), 17);
+    dessinerIcone(c, '🍽️', X(RESTAURANT.x), Y(RESTAURANT.z), 17);
+    dessinerIcone(c, '⛵', X(CHANTIER.x), Y(CHANTIER.z), 17);
+    dessinerIcone(c, '🏆', X(CONCOURS.x), Y(CONCOURS.z) - 9, 17);
+    dessinerIcone(c, '📷', X(EXPLORATION.x), Y(EXPLORATION.z), 17);
+    dessinerIcone(c, '📋', X(PANNEAU_PROJETS.x), Y(PANNEAU_PROJETS.z) + 9, 17);
+    if (ILE.phare) dessinerIcone(c, '🗼', X(PHARE.x), Y(PHARE.z), 17);
+    if (ILE.aquarium) dessinerIcone(c, '🐠', X(AQUARIUM.x), Y(AQUARIUM.z), 17);
+    dessinerIcone(c, '🐟', X(ATELIER.x), Y(ATELIER.z), 17);
+    dessinerIcone(c, '🏠', X(MAISON.x), Y(MAISON.z), 17);
 
     // Le nom des zones, en haut de chaque anneau.
     texte(NOMS_ZONES.bord, X(0), Y(0) - ((RAYON_RIVAGE + BORD_MAX) / 2) * echelle - 4, 12);
@@ -408,7 +430,7 @@ export class GrandeCarte {
     cercle(X(vue.x), Y(vue.z), vue.portee * echelle);
     const zoomPoissons = Math.min(1.6, 0.75 + 0.12 * this.zoom);
     for (const b of this.bancs.liste) {
-      if (Math.hypot(b.x - vue.x, b.z - vue.z) > vue.portee + 20) continue;
+      if (Math.hypot(b.x - vue.x, b.z - vue.z) > vue.portee + 50) continue;
       const teinte = teinteZone(b.zone);
       for (const p of this.bancs.reperes(b)) {
         if (Math.hypot(p.x - vue.x, p.z - vue.z) > vue.portee) continue;
@@ -522,3 +544,6 @@ export class GrandeCarte {
     }
   }
 }
+
+// (Les icônes de la carte sont des images : on les prépare d'avance, pour qu'elles soient prêtes à la première ouverture.)
+prechargerIcones(['🛒', '👕', '🍽️', '⛵', '🏆', '📷', '📋', '🗼', '🐠', '🐟', '🏠', '👑']);

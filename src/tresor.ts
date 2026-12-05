@@ -3,12 +3,12 @@
 // puis une croix au troisième morceau). Il reste à aller creuser au bon endroit, avec la pelle achetée à
 // l'étal d'exploration. La pelle sert aussi à déterrer des vers dans le sable mouillé.
 import * as THREE from 'three';
-import { ILOTS, LOBE2, LOBE3, RAYON_RIVAGE, distanceIle } from './ile';
+import { ILOTS, LOBE2, LOBE3, RAYON_GRAND_LOBE, RAYON_RIVAGE, distanceIle } from './ile';
 import { LEURRES } from './lures';
 import { assembler, boite, boule, cylindre, teinter as teinterGeo } from './outils3d';
 import { CANNES } from './rods';
 import type { EtatTresor, Partie } from './save';
-import { BATIMENTS, HAMAC, MAISON, OBSTACLES, PITON, estMarchable, hauteurPlancher, hauteurTerrain, surChemin, surPonton } from './world';
+import { BATIMENTS, HAMAC, MAISON, OBSTACLES, PITON, dansAquarium, estMarchable, hauteurPlancher, hauteurTerrain, surChemin, surPonton } from './world';
 
 /** Un outil vendu à l'étal d'exploration (on l'achète une fois, on le garde). */
 export interface Outil {
@@ -17,6 +17,8 @@ export interface Outil {
   icone: string;
   prix: number;
   description: string;
+  /** Il n'est proposé qu'à qui possède ce bateau. */
+  apresBateau?: string;
 }
 
 export const PELLE: Outil = {
@@ -26,7 +28,20 @@ export const PELLE: Outil = {
   prix: 75,
   description: 'Pour creuser (touche F) : indispensable pour déterrer un trésor. Dans le sable mouillé, au bord de l’eau, elle sort aussi des vers de terre.',
 };
-export const OUTILS: Outil[] = [PELLE];
+export const ECHELLE_DE_CORDE: Outil = {
+  id: 'echelle',
+  nom: 'Échelle de corde',
+  icone: '🪜',
+  prix: 18000,
+  description:
+    'Une très longue échelle de corde roulée, avec ses pieux. À toi de la poser sur la grande île du sud : elle se lance du pied de la paroi et monte jusqu’au col du volcan. Sans elle, impossible de gravir la montagne.',
+  apresBateau: 'chalutier',
+};
+export const OUTILS: Outil[] = [PELLE, ECHELLE_DE_CORDE];
+
+export function aLesEchelles(partie: Partie): boolean {
+  return partie.outils.includes(ECHELLE_DE_CORDE.id);
+}
 
 export function aLaPelle(partie: Partie): boolean {
   return partie.outils.includes(PELLE.id);
@@ -46,7 +61,7 @@ export function horloge(partie: Partie): number {
 
 /** Ce point est-il loin de tout ce qui gêne (cabanes, rochers, arbres, hamac, pontons) ? */
 function degage(x: number, z: number, marge: number): boolean {
-  if (!estMarchable(x, z) || surPonton(x, z, 3) || hauteurPlancher(x, z) !== null) return false;
+  if (!estMarchable(x, z) || surPonton(x, z, 3) || hauteurPlancher(x, z) !== null || dansAquarium(x, z, 2 + marge)) return false;
   for (const b of BATIMENTS) if (Math.hypot(x - b.x, z - b.z) < b.rayon + 3 + marge) return false;
   if (Math.hypot(x - HAMAC.x, z - HAMAC.z) < HAMAC.rayon + 1 + marge) return false;
   if (Math.abs(x - MAISON.x) < 9 + marge && Math.abs(z - MAISON.z) < 9 + marge) return false;
@@ -56,7 +71,7 @@ function degage(x: number, z: number, marge: number): boolean {
 
 /** Les trois morceaux de l'île : leur centre et le rayon dans lequel on tire un point au hasard. */
 const TERRES = [
-  { x: 0, z: 0, rayon: RAYON_RIVAGE * 1.15, part: 0.72 },
+  { x: 0, z: 0, rayon: RAYON_GRAND_LOBE * 1.15, part: 0.72 },
   { x: LOBE2.x, z: LOBE2.z, rayon: LOBE2.rayon, part: 0.9 },
   { x: LOBE3.x, z: LOBE3.z, rayon: LOBE3.rayon, part: 1 },
 ];
@@ -86,7 +101,7 @@ function pointRivage(): { x: number; z: number } {
     if (Math.abs(distanceIle(x, z) - voulu) < 0.5 && hauteurTerrain(x, z) > 0.03 && degage(x, z, 1)) return { x, z };
   }
   // (Toujours libre : le sable devant la plage du départ.)
-  return { x: 3, z: 56.5 };
+  return { x: 3, z: 71.5 };
 }
 
 /** À partir de ce jour, un trésor peut être enterré sur un des îlots de sable du large. */
@@ -119,7 +134,7 @@ function pointTresor(jour: number): { x: number; z: number } {
     if (Math.hypot(x - PITON.x, z - PITON.z) < PITON.rayon + 2 || surChemin(x, z) > 0.02) continue;
     if (degage(x, z, 2)) return { x, z };
   }
-  return { x: 14, z: 44 };
+  return { x: 18.5, z: 58 };
 }
 
 /** Ce trésor-là est-il sur un îlot du large (et non sur l'île) ? */
@@ -138,6 +153,16 @@ export function tailleCoffre(dejaTrouves: number, ilot: boolean): number {
 /** Combien d'heures de jeu la mer met à apporter la bouteille suivante (après en avoir ramassé une, ou après un trésor). */
 const ATTENTE_BOUTEILLE = { min: 6, max: 14 };
 const ATTENTE_APRES_TRESOR = { min: 8, max: 16 };
+
+/**
+ * L'île a changé de forme depuis que cette partie a été sauvegardée : une bouteille ou un trésor qui se
+ * retrouveraient dans l'eau ou sous une cabane sont remis ailleurs.
+ */
+export function replacerTresor(partie: Partie): void {
+  const t = partie.tresor;
+  if (t.bouteille && (Math.abs(distanceIle(t.bouteille.x, t.bouteille.z) - (RAYON_RIVAGE - 3.2)) > 2.5 || !estMarchable(t.bouteille.x, t.bouteille.z))) t.bouteille = pointRivage();
+  if (t.lieu && (hauteurTerrain(t.lieu.x, t.lieu.z) < 0.1 || !degage(t.lieu.x, t.lieu.z, 0))) t.lieu = pointTresor(partie.jour);
+}
 
 /** Fait s'échouer une bouteille quand son heure est venue. Renvoie vrai si elle vient d'arriver. */
 export function majBouteille(partie: Partie): boolean {
